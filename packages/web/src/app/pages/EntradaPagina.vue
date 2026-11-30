@@ -166,7 +166,7 @@ onMounted(carregarAcesso)
         </span>
 
         <div>
-          <p class="text-xl font-bold tracking-tight">SoroAM</p>
+          <p class="text-xl font-bold tracking-tight">AMpolo</p>
           <p class="text-xs text-emerald-100">Rede de distribuição</p>
         </div>
       </div>

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
+import { useAutenticacao } from '../hooks/useAuthentication'
+import { computed } from 'vue'
 
 const route = useRoute()
 
@@ -9,11 +11,51 @@ const itens = [
     rota: '/painel',
     icone: 'grade'
   },
-  { nome: 'Estoque',
+  { 
+    nome: 'Estoque',
     rota: '/estoque',
     icone: 'caixa',
   },
+  { 
+    nome: 'Atendimentos', 
+    rota: '/atendimentos', 
+    icone: 'prancheta' 
+  },
+  { 
+    nome: 'Pedidos e remessas', 
+    rota: '/remessas', 
+    icone: 'caminhao' 
+  },
+  { 
+    nome: 'Equipe e acessos', 
+    rota: '/equipe', 
+    icone: 'equipe' 
+  },
+  { 
+    nome: 'Rede e sincronização', 
+    rota: '/rede', 
+    icone: 'rede' 
+  },
+  
 ]
+
+const { usuario, permissoes } = useAutenticacao()
+
+const exibePainelPolo = computed(() =>
+  usuario.value?.tipo === 'coordenador' && permissoes.value.includes('paineis'),
+)
+
+const rotaInicial = computed(() =>
+  exibePainelPolo.value ? '/painel-polo' : '/painel',
+)
+
+const itensVisiveis = computed(() =>
+  itens.map((item) =>
+    item.rota === '/painel' && exibePainelPolo.value
+      ? { ...item, nome: 'Painel do Polo', rota: rotaInicial.value }
+      : item,
+  ),
+)
 </script>
 
 <template>
@@ -24,7 +66,7 @@ const itens = [
            lg:border-b-0 lg:p-6"
   >
     <RouterLink
-      to="/painel"
+      :to="rotaInicial"
       class="flex items-center gap-3 rounded-lg"
       aria-label="AMpolo — visão geral"
     >
@@ -56,7 +98,7 @@ const itens = [
 
       <div class="flex gap-2 overflow-x-auto py-1 lg:flex-col">
         <RouterLink
-          v-for="item in itens"
+          v-for="item in itensVisiveis"
           :key="item.rota"
           :to="item.rota"
           class="nav-item flex min-h-12 shrink-0 items-center
@@ -87,6 +129,31 @@ const itens = [
             <g v-else-if="item.icone === 'caixa'">
               <path d="m12 3 9 4.5v9L12 21l-9-4.5v-9L12 3Z" />
               <path d="m3 7.5 9 4.5 9-4.5M12 12v9" />
+            </g>
+
+            <g v-else-if="item.icone === 'prancheta'">
+              <path d="M9 5H6a2 2 0 0 0-2 2v13h16V7a2 2 0 0 0-2-2h-3" />
+              <rect x="9" y="3" width="6" height="4" rx="1" />
+              <path d="M8 11h8m-8 4h6" />
+            </g>
+
+            <g v-else-if="item.icone === 'caminhao'">
+              <path d="M3 6h12v11H3zM15 10h3l3 3v4h-6" />
+              <circle cx="7" cy="18" r="2" />
+              <circle cx="18" cy="18" r="2" />
+            </g>
+
+            <g v-else-if="item.icone === 'equipe'">
+              <circle cx="9" cy="8" r="3" />
+              <path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2" />
+              <path d="M16 5a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2" />
+            </g>
+
+            <g v-else-if="item.icone === 'rede'">
+              <rect x="9" y="3" width="6" height="5" rx="1" />
+              <rect x="3" y="16" width="6" height="5" rx="1" />
+              <rect x="15" y="16" width="6" height="5" rx="1" />
+              <path d="M12 8v4M6 16v-4h12v4" />
             </g>
           </svg>
 

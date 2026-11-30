@@ -27,6 +27,7 @@ function extrairMensagem(dados: unknown): string | null {
 export async function requisitar<T>(
   caminho: string,
   opcoes: RequestInit = {},
+  tempoLimiteMs = 10_000,
 ): Promise<T> {
   const headers = new Headers(opcoes.headers)
 
@@ -37,7 +38,7 @@ export async function requisitar<T>(
   }
 
   const controlador = new AbortController()
-  const timeout = window.setTimeout(() => controlador.abort(), 10_000)
+  const timeout = window.setTimeout(() => controlador.abort(), tempoLimiteMs)
 
   try {
     const resposta = await fetch(`/api${caminho}`, {
