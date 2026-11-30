@@ -7,6 +7,11 @@ const itens = [
   {
     nome: 'Visão geral',
     rota: '/painel',
+    icone: 'grade'
+  },
+  { nome: 'Estoque',
+    rota: '/estoque',
+    icone: 'caixa',
   },
 ]
 </script>
@@ -64,17 +69,25 @@ const itens = [
         >
           <svg
             aria-hidden="true"
-            width="19"
-            height="19"
+            class="size-4.75 shrink-0"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
             stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <rect x="3" y="3" width="7" height="7" rx="1.5" />
-            <rect x="14" y="3" width="7" height="7" rx="1.5" />
-            <rect x="3" y="14" width="7" height="7" rx="1.5" />
-            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            <g v-if="item.icone === 'grade'">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </g>
+
+            <g v-else-if="item.icone === 'caixa'">
+              <path d="m12 3 9 4.5v9L12 21l-9-4.5v-9L12 3Z" />
+              <path d="m3 7.5 9 4.5 9-4.5M12 12v9" />
+            </g>
           </svg>
 
           {{ item.nome }}

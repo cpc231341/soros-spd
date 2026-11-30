@@ -37,6 +37,12 @@ export const router = createRouter({
             titulo: 'Visão geral',
           },
         },
+        {
+          path: 'estoque',
+          name: 'estoque',
+          component: () => import('../pages/EstoquePagina.vue'),
+          meta: { titulo: 'Estoque' },
+        },
       ],
     },
     {

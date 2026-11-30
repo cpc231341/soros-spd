@@ -110,3 +110,24 @@
     transform: none;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast-enter-active {
+    transition:
+      opacity var(--motion-default) var(--motion-ease),
+      transform var(--motion-default) var(--motion-ease);
+  }
+
+  .toast-leave-active {
+    transition: opacity var(--motion-fast) ease-out;
+  }
+
+  .toast-enter-from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  .toast-leave-to {
+    opacity: 0;
+  }
+}
