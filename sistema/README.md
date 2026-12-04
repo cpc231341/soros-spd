@@ -101,7 +101,7 @@ soro/diario.py          diário de eventos em SQLite, vetor de versões
 soro/no.py              regras de negócio de uma unidade
 soro/usuarios.py        tipos de conta, permissões e senha (PBKDF2)
 soro/cliente.py         cliente HTTP com login, usado pelo exemplo, pela avaliação e pelos testes
-soro/sincronizacao.py   troca de dados entre vizinhos (gossip)
+soro/sincronizacao.py   troca de dados entre vizinhos: na hora em que há mudança e, parada, com intervalo calculado para cada nó
 soro/servidor.py        servidor HTTP em FastAPI: API e sincronização
 soro/surto.py           detecção de surto (método C2)
 soro/cnes.py            importação dos estabelecimentos pela API do CNES

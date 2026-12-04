@@ -14,7 +14,10 @@
     "escorpionico": {"nome": "Escorpião", "soros": ["SAEsc"]}
   },
   "parametros": {
-    "intervalo_sincronizacao_s": 2.0,
+    "sync_espera_s": 2.0,
+    "sync_teto_min_s": 60.0,
+    "sync_teto_max_s": 1800.0,
+    "sync_reenvio_max_s": 120.0,
     "intervalo_vigilancia_s": 10.0,
     "aviso_vencimento_dias": 60,
     "limite_acesso_h": 6.0,

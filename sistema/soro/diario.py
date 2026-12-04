@@ -59,6 +59,7 @@ class Diario:
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(ESQUEMA)
         self.versao = 0  # muda a cada evento novo; serve para invalidar caches
+        self.ouvintes: list = []  # funções chamadas quando entra evento novo (a sincronização se inscreve)
 
     # --- escrita local ------------------------------------------------------
     def acrescentar(self, tipo: str, chave: str, dados: dict, quando: float | None = None) -> dict:
@@ -69,6 +70,7 @@ class Diario:
             self._db.execute("INSERT INTO eventos VALUES (?,?,?,?,?,?)",
                              (self.origem, seq, tipo, chave, _json(dados), quando))
             self.versao += 1
+        self._avisar()
         return {"origem": self.origem, "seq": seq, "tipo": tipo, "chave": chave, "dados": dados, "quando": quando}
 
     # --- sincronização ------------------------------------------------------
@@ -118,6 +120,8 @@ class Diario:
                 raise
             if novos:
                 self.versao += 1
+        if novos:
+            self._avisar()
         return novos
 
     # --- consulta -----------------------------------------------------------
@@ -134,6 +138,17 @@ class Diario:
         with self._trava:
             return self._db.execute("SELECT 1 FROM eventos WHERE tipo=? AND chave=? LIMIT 1",
                                     (tipo, chave)).fetchone() is not None
+
+    def contar_desde(self, desde: float, origens: list[str]) -> int:
+        """Quantos eventos destas origens foram criados depois de ``desde`` (relógio da origem)."""
+        marcas = ",".join("?" * len(origens))
+        with self._trava:
+            return self._db.execute(f"SELECT COUNT(*) FROM eventos WHERE quando >= ? AND origem IN ({marcas})",
+                                    (desde, *origens)).fetchone()[0]
+
+    def _avisar(self) -> None:
+        for ouvinte in self.ouvintes:
+            ouvinte()
 
     def total(self) -> int:
         with self._trava:
