@@ -14,7 +14,7 @@ from soro import surto
 from soro.cliente import Cliente, ErroApi
 from soro.config import carregar
 from soro.diario import Diario
-from soro.no import ErroNegocio, No
+from soro.no import LC_MAXIMO, ErroNegocio, No, chave_lamport, lc_de, ordem_alteracao
 from soro.relogio import Relogio
 from soro.rotas import postos_criticos
 
@@ -317,16 +317,202 @@ class TestOrdemDeMudancas(Base):
             posto.autenticar("ana", "senha-123")             # a senha antiga não vale mais
         lcs = sorted(a["lc"] for a in fvs._visao()["_usuario_alt"].values())
         self.assertEqual(lcs, [1, 2, 3])
+        for campo in ("hash", "sal", "iter"):                 # a senha nova também convergiu na secretaria
+            self.assertEqual(fvs.usuario("ana")[campo], posto.usuario("ana")[campo], campo)
+
+    def _concorrentes(self, ordem_das_trocas, sufixo=""):
+        """Secretaria desativa e posto reativa a mesma conta sem se verem; depois trocam na ordem dada."""
+        fvs, posto = self.no("fvs", "fvs" + sufixo), self.no("atalaia", "atalaia" + sufixo)
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        trocar(fvs, posto)
+        fvs.mudar_situacao("ana", False, GESTOR)
+        posto.mudar_situacao("ana", True, GESTOR)
+        for a, b in ordem_das_trocas(fvs, posto):
+            trocar(a, b)
+        return fvs, posto
 
     def test_mudancas_concorrentes_convergem_para_o_mesmo_resultado(self):
+        fvs, posto = self._concorrentes(lambda f, p: [(f, p)])
+        # as duas mudanças são mesmo concorrentes: nenhuma viu a outra, então o lc é igual
+        self.assertEqual([a["lc"] for a in fvs._visao()["_usuario_alt"].values()], [1, 1])
+        self.assertEqual(fvs.usuario("ana")["ativo"], posto.usuario("ana")["ativo"])
+        self.assertEqual(fvs.diario.resumo(), posto.diario.resumo())
+        # desempate por unidade: "fvs" > "atalaia", então a desativação da secretaria é a última
+        self.assertFalse(fvs.usuario("ana")["ativo"])
+
+    def test_concorrentes_dao_o_mesmo_resultado_nas_duas_direcoes_da_troca(self):
+        f1, p1 = self._concorrentes(lambda f, p: [(f, p)], "-1")
+        f2, p2 = self._concorrentes(lambda f, p: [(p, f)], "-2")   # só o argumento da troca muda de lado
+        for n in (f1, p1, f2, p2):
+            self.assertFalse(n.usuario("ana")["ativo"])
+
+    def test_o_lc_se_propaga_por_no_intermediario(self):
+        fvs, polo, posto = self.no("fvs"), self.no("tabatinga"), self.no("atalaia")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        trocar(fvs, polo)
+        trocar(polo, posto)
+        fvs.mudar_situacao("ana", False, GESTOR)             # lc 1, na secretaria
+        trocar(fvs, polo)
+        trocar(polo, posto)                                  # o posto só fala com o polo, nunca com a secretaria
+        posto.relogio._fonte = lambda: time.time() - 3600
+        posto.mudar_situacao("ana", True, GESTOR)            # viu a desativação pelo polo: lc 2
+        trocar(polo, posto)
+        trocar(fvs, polo)
+        for n in (fvs, polo, posto):
+            self.assertTrue(n.usuario("ana")["ativo"])
+            self.assertEqual(sorted(a["lc"] for a in n._visao()["_usuario_alt"].values()), [1, 2])
+
+    def test_o_contador_de_lamport_continua_depois_de_reabrir_o_no(self):
+        fvs = self.no("fvs")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        fvs.mudar_situacao("ana", False, GESTOR)             # lc 1
+        fvs.diario.fechar()
+        fvs = self.no("fvs")                                 # mesmo diário, estado refeito do zero
+        fvs.mudar_situacao("ana", True, GESTOR)              # tem de ser lc 2, não 1 de novo
+        lcs = sorted(a["lc"] for a in fvs._visao()["_usuario_alt"].values())
+        self.assertEqual(lcs, [1, 2])
+        self.assertTrue(fvs.usuario("ana")["ativo"])
+
+    def test_evento_antigo_sem_lc_vem_antes_dos_que_tem_lc(self):
+        fvs = self.no("fvs")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        fvs.mudar_situacao("ana", False, GESTOR)             # lc 1
+        # mudança gravada antes do relógio de Lamport existir: sem lc, e com a hora mais recente de todas
+        fvs.diario.acrescentar("usuario_alt", "antigo", {
+            "id": "antigo", "login": "ana", "em": time.time() + 10_000, "origem": "fvs", "ativo": True})
+        self.assertFalse(fvs.usuario("ana")["ativo"])        # a com lc vale mais que a sem lc
+
+    def test_a_ordem_de_chegada_dos_eventos_nao_muda_o_estado(self):
         fvs, posto = self.no("fvs"), self.no("atalaia")
         fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
         trocar(fvs, posto)
-        fvs.mudar_situacao("ana", False, GESTOR)          # os dois mudam sem se ver
+        fvs.mudar_situacao("ana", False, GESTOR)
         posto.mudar_situacao("ana", True, GESTOR)
-        trocar(fvs, posto)
-        self.assertEqual(fvs.usuario("ana")["ativo"], posto.usuario("ana")["ativo"])
-        self.assertEqual(fvs.diario.resumo(), posto.diario.resumo())
+        posto.trocar_senha("ana", "senha-123", "nova-senha-456")
+        da_fvs = fvs.diario.desde({})
+        do_posto = [e for e in posto.diario.desde({}) if e["origem"] == "atalaia"]
+        # dois nós iguais (mesma unidade, pastas diferentes) recebem os mesmos eventos em ordem oposta
+        a, b = self.no("tabatinga", "a"), self.no("tabatinga", "b")
+        for no, lotes in ((a, (da_fvs, do_posto)), (b, (do_posto, da_fvs))):
+            for lote in lotes:
+                no.diario.incorporar(lote)
+                no._visao()                                  # aplica em lotes separados, como no sync real
+        self.assertEqual(a.diario.resumo(), b.diario.resumo())
+        for campo in ("ativo", "hash", "sal", "iter"):
+            self.assertEqual(a.usuario("ana")[campo], b.usuario("ana")[campo], campo)
+        self.assertFalse(a.usuario("ana")["ativo"])          # desempate: fvs > atalaia
+
+    def test_em_empate_a_desativacao_vence_mesmo_com_unidade_de_nome_maior(self):
+        # "tabatinga" > "fvs" na ordem alfabética: antes, a reativação do polo vencia a desativação da secretaria
+        for desativa, reativa in (("fvs", "tabatinga"), ("tabatinga", "fvs")):
+            with self.subTest(desativa=desativa):
+                fvs, polo = self.no("fvs", f"fvs-{desativa}"), self.no("tabatinga", f"tab-{desativa}")
+                fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+                trocar(fvs, polo)
+                quem = {"fvs": fvs, "tabatinga": polo}
+                quem[desativa].mudar_situacao("ana", False, GESTOR)   # os dois mudam sem se ver
+                quem[reativa].mudar_situacao("ana", True, GESTOR)
+                trocar(fvs, polo)
+                for n in (fvs, polo):
+                    self.assertFalse(n.usuario("ana")["ativo"])
+                self.assertEqual(fvs.diario.resumo(), polo.diario.resumo())
+
+    def test_lc_invalido_vale_zero_e_nao_empurra_o_contador(self):
+        fvs = self.no("fvs")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        invalidos = [True, False, -5, 10 ** 30, LC_MAXIMO + 1, "7", 2.5, None, [3]]
+        for i, lc in enumerate(invalidos):
+            fvs.diario.acrescentar("usuario_alt", f"ruim-{i}", {
+                "id": f"ruim-{i}", "login": "ana", "em": 1.0, "lc": lc, "origem": "fvs", "ativo": False})
+        self.assertFalse(fvs.usuario("ana")["ativo"])         # sem lc válido, vale como evento antigo
+        fvs.mudar_situacao("ana", True, GESTOR)               # o contador não saltou: é o lc 1
+        lcs = [a["lc"] for a in fvs._visao()["_usuario_alt"].values() if a["id"] not in {f"ruim-{i}" for i in range(len(invalidos))}]
+        self.assertEqual(lcs, [1])
+        self.assertTrue(fvs.usuario("ana")["ativo"])          # e vence os inválidos, que valem 0
+        self.assertEqual(fvs.proximo_lc(), 2)
+
+    def test_lc_no_limite_e_aceito(self):
+        fvs = self.no("fvs")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        fvs.diario.acrescentar("usuario_alt", "limite", {
+            "id": "limite", "login": "ana", "em": 1.0, "lc": LC_MAXIMO, "origem": "fvs", "ativo": False})
+        self.assertEqual(fvs.proximo_lc(), LC_MAXIMO + 1)
+
+
+class TestChaveLamport(unittest.TestCase):
+    def test_ordena_por_lc_depois_unidade_depois_id(self):
+        evs = [{"lc": 2, "origem": "a", "id": "x"}, {"lc": 1, "origem": "z", "id": "x"},
+               {"lc": 1, "origem": "a", "id": "y"}, {"lc": 1, "origem": "a", "id": "x"}]
+        ordem = [(e["lc"], e["origem"], e["id"]) for e in sorted(evs, key=chave_lamport)]
+        self.assertEqual(ordem, [(1, "a", "x"), (1, "a", "y"), (1, "z", "x"), (2, "a", "x")])
+
+    def test_evento_sem_lc_ou_com_lc_invalido_vale_zero(self):
+        for dados in ({}, {"lc": None}, {"lc": True}, {"lc": -1}, {"lc": "3"}, {"lc": 1.0}, {"lc": LC_MAXIMO + 1}):
+            self.assertEqual(lc_de(dados), 0, dados)
+        self.assertEqual((lc_de({"lc": 0}), lc_de({"lc": 7}), lc_de({"lc": LC_MAXIMO})), (0, 7, LC_MAXIMO))
+
+    def test_em_conta_a_desativacao_fica_por_ultimo_no_empate(self):
+        des = {"lc": 3, "origem": "a", "id": "1", "ativo": False}
+        rea = {"lc": 3, "origem": "z", "id": "2", "ativo": True}
+        senha = {"lc": 3, "origem": "z", "id": "3", "hash": "h"}
+        self.assertEqual(max((rea, des), key=ordem_alteracao), des)
+        self.assertEqual(max((senha, des), key=ordem_alteracao), des)
+        self.assertLess(ordem_alteracao({"lc": 4, "origem": "a", "id": "1", "ativo": True}),
+                        ordem_alteracao({"lc": 5, "origem": "a", "id": "0", "ativo": False}))
+
+
+class TestConvergenciaAleatoria(Base):
+    """Operações aleatórias em 4 nós, com trocas em ordem aleatória: no fim, todos têm de concordar."""
+    UNIDADES = ("fvs", "tabatinga", "tefe", "atalaia")
+    SENHAS = ("senha-123", "outra-senha-1", "terceira-senha")
+
+    def _rodada(self, semente: int, operacoes: int = 60):
+        rng = random.Random(semente)
+        nos = {u: self.no(u, f"{u}-{semente}") for u in self.UNIDADES}
+        nos["tabatinga"].registrar_entrada("SAB", "P1", "2027-12-31", 5)     # saldo curto: nem toda reserva cabe
+        logins = ["ana", "beto", "caio", "dora"]
+        for i in range(operacoes):
+            no = nos[rng.choice(self.UNIDADES)]
+            op = rng.choice(("cadastrar", "situacao", "situacao", "senha", "reservar", "liberar", "trocar", "trocar", "trocar"))
+            try:
+                if op == "cadastrar":     # o mesmo login pode nascer em dois nós ao mesmo tempo
+                    no.cadastrar(rng.choice(logins), f"Nome {rng.random():.4f}", "profissional", "atalaia",
+                                 rng.choice(self.SENHAS), GESTOR)
+                elif op == "situacao":
+                    no.mudar_situacao(rng.choice(logins), rng.random() < 0.5, GESTOR)
+                elif op == "senha":
+                    no.trocar_senha(rng.choice(logins), rng.choice(self.SENHAS), rng.choice(self.SENHAS))
+                elif op == "reservar":
+                    no.reservar("tabatinga", "SAB", rng.randint(1, 3), f"caso-{semente}-{i}")
+                elif op == "liberar":
+                    visiveis = no.reservas()
+                    if visiveis:
+                        no.liberar_reserva(rng.choice(visiveis)["id"])
+                else:
+                    a, b = rng.sample(self.UNIDADES, 2)
+                    trocar(nos[a], nos[b])
+            except ErroNegocio:
+                pass                      # operação recusada neste nó (conta que ainda não chegou etc.)
+        for _ in range(2):                # sincronização final: todos com todos
+            for a, b in itertools.combinations(self.UNIDADES, 2):
+                trocar(nos[a], nos[b])
+        return nos
+
+    def test_todos_os_nos_terminam_com_o_mesmo_estado(self):
+        usou_empate = 0
+        for semente in range(12):
+            with self.subTest(semente=semente):
+                nos = self._rodada(semente)
+                ref = nos["fvs"]
+                contas = {k: dict(v) for k, v in ref._visao()["usuarios"].items()}
+                reservas = ref.estados_reservas()
+                for u, n in nos.items():
+                    self.assertEqual(n.diario.resumo(), ref.diario.resumo(), u)
+                    self.assertEqual({k: dict(v) for k, v in n._visao()["usuarios"].items()}, contas, u)
+                    self.assertEqual(n.estados_reservas(), reservas, u)
+                lcs = [a["lc"] for a in ref._visao()["_usuario_alt"].values()]
+                usou_empate += len(lcs) - len(set(lcs))
+        self.assertGreater(usou_empate, 0, "as rodadas nunca produziram mudanças concorrentes: o teste não prova nada")
 
 
 class TestRelogio(unittest.TestCase):

@@ -28,8 +28,10 @@ Ordem das mudanças: o relógio de parede de cada máquina não serve para orden
 eventos de nós diferentes (os relógios não batem). O que precisa de ordem entre
 nós (mudanças de conta, reservas) leva um contador de Lamport ``lc``: ao criar,
 o nó usa 1 + o maior ``lc`` que conhece, de modo que quem viu um evento sempre
-ordena depois dele; empates se resolvem pelo id da unidade. Datas e prazos usam a
-hora da rede (``relogio.py``), não a hora da máquina.
+ordena depois dele; empates (eventos concorrentes) se resolvem pelo id da unidade,
+e, nas contas, a desativação vence. O sistema ordena de forma determinística; não
+detecta concorrência. Detalhes em ``docs/relogio-de-lamport.md``. Datas e prazos
+usam a hora da rede (``relogio.py``), não a hora da máquina.
 
 Só a própria unidade grava movimentos do seu estoque (o envio é gravado por
 quem envia, o recebimento por quem recebe). Com um único escritor por estoque e
@@ -58,9 +60,35 @@ COLECOES = {"caso": "casos", "remessa": "remessas", "receb": "recebimentos", "pe
             "reserva": "reservas", "reserva_fim": "reservas_fim"}
 
 
+LC_MAXIMO = 10 ** 12   # acima disso o lc é tratado como inválido (ver ``lc_de``)
+
+
+def lc_de(dados: dict) -> int:
+    """Valor do relógio de Lamport de um evento; 0 se ausente (evento antigo) ou inválido.
+
+    Inválido: não é inteiro, é booleano, é negativo ou passa de ``LC_MAXIMO``. A regra não
+    depende do estado do nó, para que todos decidam igual: um ``lc`` absurdo (nó com defeito)
+    não empurra o contador da rede nem faz o evento vencer todos os outros.
+    """
+    lc = dados.get("lc")
+    if isinstance(lc, int) and not isinstance(lc, bool) and 0 <= lc <= LC_MAXIMO:
+        return lc
+    return 0
+
+
+def chave_lamport(dados: dict) -> tuple:
+    """Chave da ordem total de eventos com ``lc``: (lc, unidade, id). Única definição da regra."""
+    return (lc_de(dados), str(dados.get("origem", "")), str(dados.get("id", "")))
+
+
 def ordem_alteracao(alt: dict) -> tuple:
-    """Ordem total das mudanças de conta: Lamport, depois unidade; eventos antigos (sem lc) vêm antes."""
-    return (alt.get("lc", 0), alt.get("origem", ""), alt.get("em", 0.0), alt["id"])
+    """Ordem das mudanças de conta: a última da lista vence.
+
+    É a ordem de Lamport; num empate (mudanças concorrentes) a desativação fica por último,
+    para a decisão de bloquear uma conta nunca ser desfeita por acaso do nome da unidade.
+    """
+    lc, origem, ident = chave_lamport(alt)
+    return (lc, alt.get("ativo") is False, origem, ident)
 
 
 class ErroNegocio(Exception):
@@ -115,8 +143,8 @@ class No:
         for ev in eventos:
             o, s, d, tipo = ev["origem"], ev["seq"], ev["dados"], ev["tipo"]
             self._aplicado[o] = s
-            if isinstance(d.get("lc"), int) and d["lc"] > self._lc_max:
-                self._lc_max = d["lc"]
+            if lc_de(d) > self._lc_max:
+                self._lc_max = lc_de(d)
             if tipo == "mov":
                 k = (d["unidade"], d["lote"])
                 lote = v["lotes"].setdefault(k, {"unidade": d["unidade"], "lote": d["lote"], "soro": d["soro"],
@@ -639,7 +667,7 @@ class No:
         total: dict[tuple[str, str], int] = {}
         for (destino, soro), lista in ativas.items():
             saldo, usado = self.disponivel(destino, soro), 0
-            for r in sorted(lista, key=lambda r: (r["lc"], r["origem"], r["id"])):
+            for r in sorted(lista, key=chave_lamport):
                 if usado + r["qtd"] <= saldo:
                     estados[r["id"]] = "confirmada"
                     usado += r["qtd"]
@@ -656,7 +684,7 @@ class No:
         estados = self.estados_reservas()[0]
         return sorted(({**r, "estado": estados[r["id"]]} for r in tuple(self._visao()["reservas"].values())
                        if self.u.id in (r["origem"], r["destino"])),
-                      key=lambda r: (r["lc"], r["id"]), reverse=True)
+                      key=chave_lamport, reverse=True)
 
     # --- rota até o soro ----------------------------------------------------
     def onde_tem_soro(self, origem_local: str, soros: list[str], ampolas: int = 1,
