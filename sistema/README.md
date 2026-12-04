@@ -61,7 +61,9 @@ com `python -m soro no tabatinga` e consulte `/api/sincronizacao` para acompanha
 ## Garantias da sincronização
 
 - **Ordem das mudanças de conta e reservas**: usa um relógio de Lamport (`lc`), não a hora da
-  máquina. Quem viu uma mudança sempre ordena depois dela, mesmo com relógio atrasado.
+  máquina. Quem viu uma mudança sempre ordena depois dela, mesmo com relógio atrasado. Em empate
+  (mudanças concorrentes) a desativação de conta vence; o sistema ordena, mas não detecta
+  concorrência. Ver [docs/relogio-de-lamport.md](docs/relogio-de-lamport.md).
 - **Hora da rede**: cada nó estima o desvio do seu relógio em relação à secretaria com os
   tempos do próprio `POST /sync` (estilo Cristian/NTP, com estratos). Validade de lote, "data
   futura", vigência de alerta, idade da informação e prazo de reserva usam essa hora corrigida.
