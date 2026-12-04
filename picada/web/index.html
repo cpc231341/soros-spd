@@ -14,7 +14,6 @@
     --papel: #F1EEE6; --papel-2: rgba(241, 238, 230, .72); --linha: rgba(241, 238, 230, .14);
     --urucum: #C8361F; --urucum-escuro: #9E2715; --agua: #2B1D14; --ambar: #E7B04B;
     --vidro: rgba(12, 36, 29, .74);
-    --p: 0;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -23,31 +22,19 @@
   a { color: inherit; }
   :focus-visible { outline: 3px solid var(--ambar); outline-offset: 3px; border-radius: 6px; }
 
-  /* Cena: rios desenhados em camadas, que andam em velocidades diferentes ao rolar */
+  /* Cena: um canvas fixo com os rios e as gotas de soro correndo por eles */
   .cena { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none;
           background: radial-gradient(90% 60% at 50% 0%, #17463A 0%, transparent 70%),
+                      radial-gradient(70% 50% at 0% 60%, rgba(95, 163, 111, .12) 0%, transparent 70%),
                       radial-gradient(80% 60% at 100% 100%, rgba(43, 29, 20, .7) 0%, transparent 70%), var(--dossel); }
-  .mancha { position: absolute; border-radius: 50%; filter: blur(60px); will-change: transform; }
-  .mancha.a { width: 60vmax; height: 60vmax; left: -20vmax; top: 20vh; background: rgba(95, 163, 111, .16);
-              transform: translate3d(calc(var(--fx, 0px) * 2), calc(var(--p) * -120px), 0); }
-  .mancha.b { width: 45vmax; height: 45vmax; right: -15vmax; top: -10vh; background: rgba(169, 211, 166, .08);
-              transform: translate3d(calc(var(--fx, 0px) * -2), calc(var(--p) * 80px), 0); }
-  #rios { position: absolute; inset: -10% -5%; width: 110%; height: 120%; }
-  #rios path { fill: none; stroke-linecap: round; }
-  #rios .c1 { transform: translate3d(var(--fx, 0px), calc(var(--p) * -40px + var(--fy, 0px)), 0); }
-  #rios .c2 { transform: translate3d(calc(var(--fx, 0px) * 1.6), calc(var(--p) * -110px + var(--fy, 0px) * 1.6), 0); }
-  #rios .c3 { transform: translate3d(calc(var(--fx, 0px) * 2.4), calc(var(--p) * -200px + var(--fy, 0px) * 2.4), 0); }
-  #rios .c1 path { stroke: rgba(241, 238, 230, .06); stroke-width: 1; }
-  #rios .c2 path { stroke: rgba(169, 211, 166, .14); stroke-width: 1.4; }
-  #rios .c3 path { stroke: rgba(169, 211, 166, .38); stroke-width: 2; stroke-dasharray: 2 18; animation: correr 6s linear infinite; }
-  @keyframes correr { to { stroke-dashoffset: -200; } }
+  #fluxo { position: absolute; inset: 0; width: 100%; height: 100%; }
   .veu { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(14, 42, 34, 0) 40%, rgba(14, 42, 34, .7) 100%);
-         opacity: calc(.4 + var(--p) * .6); }
+         opacity: .4; will-change: opacity; }
 
   .topo { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; align-items: center; justify-content: space-between;
           gap: 12px; padding: max(12px, env(safe-area-inset-top)) 18px 12px;
           transition: background .3s, border-color .3s; border-bottom: 1px solid transparent; }
-  .topo.solido { background: rgba(14, 42, 34, .88); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  .topo.solido { background: rgba(14, 42, 34, .94);
                  border-color: var(--linha); }
   .marca { font: 700 1rem/1 "Red Hat Display", sans-serif; letter-spacing: .01em; display: flex; gap: 8px; align-items: center; text-decoration: none; }
   .marca svg { width: 22px; height: 22px; color: var(--folha-clara); }
@@ -80,7 +67,7 @@
   input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
   .folhas { display: grid; gap: 18px; padding: 0 14px 40px; max-width: 640px; margin: 0 auto; }
-  .folha { background: var(--vidro); backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  .folha { background: linear-gradient(180deg, rgba(20, 58, 47, .93), rgba(12, 36, 29, .95));
            border: 1px solid var(--linha); border-radius: 26px; padding: 24px 22px; }
   .folha h2 { font: 700 1.6rem/1.1 "Red Hat Display", sans-serif; letter-spacing: -.015em; margin: 0 0 8px; }
   .folha > p { color: var(--papel-2); margin: 0 0 18px; max-width: 46ch; }
@@ -146,17 +133,13 @@
   @media (max-width: 520px) { .cuidados { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
-    #rios g, .mancha { transform: none !important; }
-    #rios .c3 path { animation: none; }
   }
 </style>
 </head>
 <body>
 <div class="cena" aria-hidden="true">
-  <div class="mancha a"></div>
-  <div class="mancha b"></div>
-  <svg id="rios" preserveAspectRatio="none"><g class="c1"></g><g class="c2"></g><g class="c3"></g></svg>
-  <div class="veu"></div>
+  <canvas id="fluxo"></canvas>
+  <div class="veu" id="veu"></div>
 </div>
 
 <header class="topo" id="topo">
@@ -233,49 +216,115 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<
 const pct = (x) => Math.round(x * 100) + "%";
 const movimento = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// --- fundo que acompanha a rolagem e o dedo -----------------------------------
-const raiz = document.documentElement;
-let agendado = false;
-function cena() {
-  agendado = false;
-  const p = Math.min(1.6, scrollY / innerHeight);
-  raiz.style.setProperty("--p", p.toFixed(4));
-  $("topo").classList.toggle("solido", scrollY > innerHeight * .6);
-}
-addEventListener("scroll", () => { if (!agendado) { agendado = true; requestAnimationFrame(cena); } }, {passive: true});
-cena();
-if (movimento) {
-  addEventListener("pointermove", (e) => {
-    raiz.style.setProperty("--fx", ((e.clientX / innerWidth - .5) * -10).toFixed(1) + "px");
-    raiz.style.setProperty("--fy", ((e.clientY / innerHeight - .5) * -8).toFixed(1) + "px");
-  }, {passive: true});
-}
+// --- fundo: rios com gotas de soro correndo ------------------------------------
+// Tudo é desenhado num canvas só, a cada quadro. A rolagem é suavizada (o fundo
+// alcança a página aos poucos) e a velocidade dela empurra as gotas, que depois
+// voltam ao ritmo normal.
+const tela = $("fluxo"), ctx = tela.getContext("2d");
+const CAMADAS = [  // linhas, quanto andam com a rolagem, cor, espessura, gotas por linha
+  {n: 14, k: .06, cor: "rgba(241, 238, 230, .07)", w: 1, gotas: 0},
+  {n: 8, k: .16, cor: "rgba(169, 211, 166, .15)", w: 1.4, gotas: 1},
+  {n: 4, k: .30, cor: "rgba(169, 211, 166, .32)", w: 2, gotas: 3},
+];
+let L = 0, A = 0, dpr = 1, faixa = 0, linhas = [], gotaImg;
+const estado = {y: scrollY, mx: 0, my: 0, alvoX: 0, alvoY: 0, bomba: 0, ultimo: scrollY, t0: performance.now()};
 
-// rios: linhas sinuosas geradas para o tamanho da tela, em três camadas
-function desenharRios() {
-  const svg = $("rios"), L = svg.clientWidth, A = svg.clientHeight;
-  svg.setAttribute("viewBox", `0 0 ${L} ${A}`);
+function gerar() {
+  dpr = Math.min(devicePixelRatio || 1, 1.5);
+  L = innerWidth; A = innerHeight;
+  tela.width = Math.round(L * dpr); tela.height = Math.round(A * dpr);
+  faixa = A * 2;  // as linhas se repetem a cada duas alturas de tela
   let semente = 7;
   const acaso = () => (semente = (semente * 16807) % 2147483647) / 2147483647;
-  const camadas = [[".c1", 16], [".c2", 9], [".c3", 4]];
-  for (const [sel, n] of camadas) {
-    let d = "";
-    for (let i = 0; i < n; i++) {
-      // Ondas com comprimento fixo em pixels, para a curva ficar igual em qualquer largura de tela.
-      const y0 = A * (i + .3 + acaso() * .4) / n, a1 = 20 + acaso() * 50, a2 = 4 + acaso() * 10;
-      const f1 = 6.283 / (520 + acaso() * 600), f2 = 6.283 / (170 + acaso() * 170), g1 = acaso() * 6.283, g2 = acaso() * 6.283;
-      const inclina = (acaso() - .5) * A * .25;
-      for (let x = -20; x <= L + 20; x += 16) {
-        const y = y0 + inclina * x / L + a1 * Math.sin(x * f1 + g1) + a2 * Math.sin(x * f2 + g2);
-        d += (x === -20 ? "M" : "L") + x.toFixed(0) + " " + y.toFixed(1);
+  linhas = CAMADAS.map((c) => Array.from({length: c.n}, (_, i) => {
+    const y0 = faixa * (i + .2 + acaso() * .6) / c.n, a1 = 20 + acaso() * 50, a2 = 4 + acaso() * 10;
+    const f1 = 6.283 / (520 + acaso() * 600), f2 = 6.283 / (170 + acaso() * 170), g1 = acaso() * 6.283, g2 = acaso() * 6.283;
+    const inclina = (acaso() - .5) * A * .25, pts = [], acum = [0];
+    for (let x = -40; x <= L + 40; x += 10) {
+      pts.push([x, y0 + inclina * x / L + a1 * Math.sin(x * f1 + g1) + a2 * Math.sin(x * f2 + g2)]);
+      if (pts.length > 1) { const [a, b] = pts.slice(-2); acum.push(acum.at(-1) + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+    }
+    return {pts, acum, total: acum.at(-1), fase: Array.from({length: c.gotas}, () => acaso()),
+            vel: .7 + acaso() * .6, sentido: acaso() < .5 ? 1 : -1};
+  }));
+  // brilho da gota desenhado uma vez e reaproveitado
+  gotaImg = document.createElement("canvas"); gotaImg.width = gotaImg.height = 48;
+  const g = gotaImg.getContext("2d"), r = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+  r.addColorStop(0, "rgba(241, 238, 230, 1)"); r.addColorStop(.18, "rgba(226, 240, 200, .9)");
+  r.addColorStop(.45, "rgba(169, 211, 166, .25)"); r.addColorStop(1, "rgba(169, 211, 166, 0)");
+  g.fillStyle = r; g.fillRect(0, 0, 48, 48);
+}
+
+function ponto(linha, dist) {  // ponto da linha a uma distância do início (busca binária no comprimento)
+  const {acum, pts} = linha;
+  let lo = 0, hi = acum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (acum[m] < dist) lo = m; else hi = m; }
+  const t = (dist - acum[lo]) / ((acum[hi] - acum[lo]) || 1);
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * t, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * t];
+}
+
+function desenhar(agora) {
+  const dt = Math.min(.05, (agora - (estado.antes ?? agora)) / 1000);
+  estado.antes = agora;
+  estado.y += (scrollY - estado.y) * .14;  // rolagem suavizada
+  estado.bomba = estado.bomba * .94 + Math.min(60, Math.abs(scrollY - estado.ultimo)) * .05;
+  estado.ultimo = scrollY;
+  estado.mx += (estado.alvoX - estado.mx) * .06; estado.my += (estado.alvoY - estado.my) * .06;
+  $("veu").style.opacity = (.4 + Math.min(1, scrollY / A) * .6).toFixed(3);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, L, A);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  CAMADAS.forEach((c, ci) => {
+    const dx = estado.mx * (ci + 1), base = -estado.y * c.k + estado.my * (ci + 1);
+    ctx.strokeStyle = c.cor; ctx.lineWidth = c.w;
+    ctx.setLineDash(ci === 2 ? [2, 16] : []);
+    ctx.lineDashOffset = -(estado.fluxo * .35) % 18;
+    for (const linha of linhas[ci]) {
+      // desloca a linha e a repete na faixa, para nunca acabar ao rolar
+      let oy = ((base % faixa) + faixa) % faixa - faixa;
+      for (; oy < A + 120; oy += faixa) {
+        if (linha.pts[0][1] + oy > A + 150 && linha.pts.at(-1)[1] + oy > A + 150) continue;
+        ctx.beginPath();
+        linha.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x + dx, y + oy) : ctx.moveTo(x + dx, y + oy)));
+        ctx.stroke();
+        // gotas de soro: cabeça brilhante com rastro que some
+        for (const f of linha.fase) {
+          const anda = f * linha.total + linha.sentido * linha.vel * estado.fluxo;
+          const d = (anda % linha.total + linha.total) % linha.total;
+          for (let k = 8; k >= 1; k--) {
+            const [x, y] = ponto(linha, ((d - linha.sentido * k * 7) % linha.total + linha.total) % linha.total);
+            ctx.globalAlpha = (1 - k / 9) * .5;
+            ctx.drawImage(gotaImg, x + dx - 6, y + oy - 6, 12, 12);
+          }
+          const [x, y] = ponto(linha, d);
+          ctx.globalAlpha = 1;
+          const tam = ci === 2 ? 26 : 16;
+          ctx.drawImage(gotaImg, x + dx - tam / 2, y + oy - tam / 2, tam, tam);
+        }
       }
     }
-    svg.querySelector(sel).innerHTML = `<path d="${d}"/>`;
-  }
+  });
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
+  // A rolagem bombeia: as gotas aceleram e depois voltam ao ritmo normal de 70 px/s.
+  estado.fluxo += 70 * (1 + estado.bomba * .6) * dt;
+  $("topo").classList.toggle("solido", scrollY > A * .6);
+  if (movimento) requestAnimationFrame(desenhar);
 }
-desenharRios();
-let redesenho;
-addEventListener("resize", () => { clearTimeout(redesenho); redesenho = setTimeout(desenharRios, 150); });
+estado.fluxo = 0;
+gerar();
+let refazer;
+addEventListener("resize", () => { clearTimeout(refazer); refazer = setTimeout(() => { gerar(); if (!movimento) desenhar(performance.now()); }, 150); });
+if (movimento) {
+  addEventListener("pointermove", (e) => {
+    estado.alvoX = (e.clientX / innerWidth - .5) * -8;
+    estado.alvoY = (e.clientY / innerHeight - .5) * -6;
+  }, {passive: true});
+  requestAnimationFrame(desenhar);
+} else {
+  desenhar(performance.now());
+  addEventListener("scroll", () => { $("topo").classList.toggle("solido", scrollY > innerHeight * .6); }, {passive: true});
+}
 
 // --- foto e identificação ------------------------------------------------------
 let agravo = null;
