@@ -49,7 +49,7 @@ Outros comandos:
 
 ```bash
 python -m soro no atalaia              # sobe um nó só (por exemplo, em outro computador)
-python -m soro avaliar                 # mede as quatro perguntas da avaliação
+python -m soro avaliar                 # mede as cinco perguntas da avaliação
 python -m soro speedup                 # mede só o ganho do paralelismo
 python3 -m unittest -v                  # testes automatizados
 ```
@@ -106,8 +106,9 @@ soro/servidor.py        servidor HTTP em FastAPI: API e sincronização
 soro/surto.py           detecção de surto (método C2)
 soro/cnes.py            importação dos estabelecimentos pela API do CNES
 soro/rotas.py           rotas e postos críticos em paralelo
+soro/invariante.py      conservação do soro: estoque + trânsito + divergências = entradas - dispensas - perdas
 soro/exemplo.py         dados de exemplo
-soro/avaliacao.py       medição das quatro perguntas
+soro/avaliacao.py       medição das cinco perguntas
 tests/                  testes automatizados
 docs/especificacao.md   especificação de projeto
 ```

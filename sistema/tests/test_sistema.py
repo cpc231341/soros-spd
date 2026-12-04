@@ -14,6 +14,7 @@ from soro import surto
 from soro.cliente import Cliente, ErroApi
 from soro.config import carregar
 from soro.diario import Diario
+from soro.invariante import conservacao
 from soro.no import ErroNegocio, No
 from soro.rotas import postos_criticos
 
@@ -185,6 +186,74 @@ class TestCnes(Base):
         n.registrar_entrada("SAB", "T1", "2027-12-31", 30)
         d = n.onde_tem_soro("benjamin", ["SAB"])[0]
         self.assertEqual((d["estabelecimento"]["nome"], d["lat"], d["lon"]), ("Hospital de Guarnicao de Tabatinga", -4.25, -69.94))
+
+
+class TestInvariante(Base):
+    """estoque + em trânsito + divergências = entradas - dispensas - perdas, depois da convergência."""
+
+    def movimentar(self):
+        polo, a, b = self.no("tabatinga"), self.no("benjamin"), self.no("atalaia")
+        polo.registrar_entrada("SAB", "P1", "2027-12-31", 80)
+        a.registrar_entrada("SAB", "A1", "2027-06-30", 10)
+        r1 = polo.enviar_remessa("benjamin", "SAB", 20)
+        r2 = polo.enviar_remessa("atalaia", "SAB", 15)
+        polo.enviar_remessa("atalaia", "SAB", 5)  # fica a caminho
+        trocar(polo, a)
+        trocar(polo, b)
+        a.receber_remessa(r1["id"])
+        b.receber_remessa(r2["id"], 11)  # chegaram 4 a menos
+        a.atender("botropico", "moderado", 8)
+        b.atender("botropico", "leve", 3)
+        a.registrar_perda("P1", 2, "ampola quebrada")
+        polo.registrar_perda("P1", 1, "vencimento")
+        return polo, a, b
+
+    def convergir(self, *nos):
+        for _ in range(2):
+            for x, y in itertools.permutations(nos, 2):
+                trocar(x, y)
+
+    def test_conta_fecha_em_todos_os_nos(self):
+        nos = self.movimentar()
+        self.convergir(*nos)
+        contas = [conservacao(n) for n in nos]
+        for c in contas:
+            self.assertTrue(c["ok"], c["violacoes"])
+        sab = contas[0]["por_soro"]["SAB"]
+        self.assertEqual((sab["entradas"], sab["dispensas"], sab["perdas"]), (90, 11, 3))
+        self.assertEqual((sab["em_transito"], sab["divergencias"]), (5, 4))
+        self.assertEqual(sab["estoque"], 90 - 11 - 3 - 5 - 4)
+        self.assertEqual(len({json.dumps(c["por_soro"], sort_keys=True) for c in contas}), 1)
+
+    def test_sem_contar_divergencia_a_conta_nao_fecharia(self):
+        nos = self.movimentar()
+        self.convergir(*nos)
+        sab = conservacao(nos[0])["por_soro"]["SAB"]
+        self.assertNotEqual(sab["estoque"] + sab["em_transito"], sab["registros"])
+
+    def test_antes_da_convergencia_pode_nao_fechar(self):
+        polo, a = self.no("tabatinga"), self.no("benjamin")
+        polo.registrar_entrada("SAB", "P1", "2027-12-31", 30)
+        polo.enviar_remessa("benjamin", "SAB", 10)
+        # O vizinho recebe só o prefixo até o movimento de envio, sem a remessa que vem depois.
+        eventos = polo.diario.desde({})
+        a.diario.incorporar([e for e in eventos if e["tipo"] != "remessa"])
+        self.assertFalse(conservacao(a)["ok"])
+        trocar(polo, a)
+        self.assertTrue(conservacao(a)["ok"])
+
+    def test_detecta_evento_perdido_ou_inventado(self):
+        n = self.no("benjamin")
+        n.registrar_entrada("SAB", "B1", "2027-12-31", 10)
+        n.atender("botropico", "leve", 2)
+        self.assertTrue(conservacao(n)["ok"])
+        # Uma baixa de estoque sem o caso correspondente, como se o caso tivesse se perdido.
+        n.diario.acrescentar("mov", "benjamin|B1", {"unidade": "benjamin", "soro": "SAB", "lote": "B1",
+                                                    "validade": "2027-12-31", "qtd": -3, "motivo": "dispensa",
+                                                    "ref": "sumiu", "data": HOJE.isoformat()})
+        r = conservacao(n)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["por_soro"]["SAB"]["diferenca"], -3)
 
 
 GESTOR = {"login": "teste", "tipo": "gestor", "unidade": "fvs"}

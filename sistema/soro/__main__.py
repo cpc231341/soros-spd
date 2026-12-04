@@ -3,7 +3,7 @@
     python -m soro rede                 # sobe todos os nós da rede, um processo por nó
     python -m soro no tabatinga         # sobe só um nó (por exemplo, em outro computador)
     python -m soro exemplo              # carrega dados de exemplo na rede que está rodando
-    python -m soro avaliar              # mede as quatro perguntas da avaliação
+    python -m soro avaliar              # mede as cinco perguntas da avaliação
     python -m soro speedup              # mede só o ganho do paralelismo
 
 Todas aceitam ``--config`` (padrão: redes/amazonas.json).
@@ -186,7 +186,7 @@ def main(argv=None):
     comuns(s, dados=False)
     s.set_defaults(func=cmd_cnes)
 
-    s = sub.add_parser("avaliar", help="sobe uma rede temporária e mede as quatro perguntas")
+    s = sub.add_parser("avaliar", help="sobe uma rede temporária e mede as cinco perguntas")
     comuns(s, dados=False)
     s.add_argument("--saida", default=str(RAIZ / "resultados" / "avaliacao.json"))
     s.add_argument("--lado", type=int, default=120, help="tamanho do mapa sintético do teste de paralelismo")

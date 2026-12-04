@@ -26,6 +26,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .invariante import conservacao
 from .no import ErroNegocio, No
 from .sincronizacao import Sincronizador
 from .usuarios import ACOES, TIPOS, pode
@@ -227,6 +228,11 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
         v = no._visao()
         return {"eventos": no.diario.total(), "casos": len(v["casos"]),
                 "remessas": len(v["remessas"]), "pedidos": len(v["pedidos"]), "alertas": len(v["alertas"])}
+
+    @r.get("/api/invariante", summary="Confere a conservação do soro com os eventos deste nó "
+                                      "(só vale depois da convergência)")
+    def api_invariante():
+        return conservacao(no)
 
     @r.post("/api/sincronizar", summary="Força uma troca com cada vizinho agora", dependencies=LOGADO)
     def api_sincronizar():
