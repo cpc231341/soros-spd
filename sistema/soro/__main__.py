@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -89,7 +90,14 @@ def porta_ocupada(host: str, porta: int) -> bool:
             return True
 
 
+def garantir_segredo() -> None:
+    """Rede subida por este comando: gera um segredo para os nós autenticarem a sincronização."""
+    from .assinatura import VARIAVEL
+    os.environ.setdefault(VARIAVEL, secrets.token_hex(32))
+
+
 def cmd_rede(args):
+    garantir_segredo()
     rede = carregar_rede(args)
     # Sem esta checagem, um nó antigo ainda no ar responderia no lugar do novo.
     ocupadas = [f"{u.porta} ({u.id})" for u in rede.unidades.values() if porta_ocupada(u.host, u.porta)]

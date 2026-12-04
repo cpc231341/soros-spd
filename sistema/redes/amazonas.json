@@ -19,7 +19,9 @@
     "aviso_vencimento_dias": 60,
     "limite_acesso_h": 6.0,
     "ampolas_minimas_busca": 4,
-    "alerta_vale_dias": 7
+    "alerta_vale_dias": 7,
+    "unidade_inativa_s": 60,
+    "reserva_validade_h": 12
   },
   "unidades": [
     {"id": "fvs", "nome": "FVS-RCP", "nivel": "estado", "regiao": null, "local": "manaus",

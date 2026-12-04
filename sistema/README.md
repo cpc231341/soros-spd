@@ -58,6 +58,31 @@ Para testar a falha de um nó com a rede no ar, encerre o processo de um polo
 (`kill <pid>`) e continue registrando atendimentos nos postos. Depois suba o polo de novo
 com `python -m soro no tabatinga` e consulte `/api/sincronizacao` para acompanhar a convergência dos dados.
 
+## Garantias da sincronização
+
+- **Ordem das mudanças de conta e reservas**: usa um relógio de Lamport (`lc`), não a hora da
+  máquina. Quem viu uma mudança sempre ordena depois dela, mesmo com relógio atrasado.
+- **Hora da rede**: cada nó estima o desvio do seu relógio em relação à secretaria com os
+  tempos do próprio `POST /sync` (estilo Cristian/NTP, com estratos). Validade de lote, "data
+  futura", vigência de alerta, idade da informação e prazo de reserva usam essa hora corrigida.
+  O estado aparece em `GET /api/sincronizacao` (`relogio`).
+- **Autenticação entre nós**: `/sync` e `/sync/eventos` exigem assinatura HMAC com o segredo
+  da variável de ambiente `SORO_SEGREDO_REDE` (o mesmo em todos os nós). `python -m soro rede`
+  e `avaliar` geram um segredo aleatório; ao subir nós em outras máquinas com `python -m soro no`,
+  defina a variável. Sem ela os nós avisam que a sincronização está aberta. A assinatura
+  garante quem fala, não sigilo: use VPN ou TLS entre máquinas.
+- **Pedido com o fornecedor fora do ar**: se o fornecedor direto não dá sinal há mais de
+  `unidade_inativa_s` (60 s, ver a rede), o pedido passa a aparecer para o fornecedor acima
+  dele (`atendente` no pedido). Quando o polo volta, o pedido volta a ele.
+- **Reserva no encaminhamento**: ao encaminhar um paciente, o posto reserva as ampolas no
+  destino (`GET /api/reservas`). Se dois postos reservam ao mesmo tempo com dado atrasado, todos
+  os nós concordam sobre qual reserva cabe (`confirmada`) e qual não (`sem_saldo`). A reserva
+  vale `reserva_validade_h` horas, termina ao atender o paciente (`reserva_usada` em
+  `POST /api/casos`) ou ao ser liberada (`POST /api/reservas/{id}/liberar`).
+- **Custo**: vetor de versões, total, resumo (`/api/sincronizacao`) e a visão do estado são
+  atualizados por evento novo, sem reler o diário inteiro. Métricas de rede (`bytes_enviados`,
+  `bytes_recebidos`, `bytes`) contam os corpos das mensagens de sincronização.
+
 ## API
 
 Os endpoints cobrem estoque por lote, atendimentos, pedidos, remessas, alertas,
@@ -102,6 +127,8 @@ soro/no.py              regras de negócio de uma unidade
 soro/usuarios.py        tipos de conta, permissões e senha (PBKDF2)
 soro/cliente.py         cliente HTTP com login, usado pelo exemplo, pela avaliação e pelos testes
 soro/sincronizacao.py   troca de dados entre vizinhos (gossip)
+soro/relogio.py         estimativa do desvio de relógio (Cristian/NTP)
+soro/assinatura.py      assinatura HMAC das mensagens de sincronização
 soro/servidor.py        servidor HTTP em FastAPI: API e sincronização
 soro/surto.py           detecção de surto (método C2)
 soro/cnes.py            importação dos estabelecimentos pela API do CNES
