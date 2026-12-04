@@ -77,11 +77,6 @@ Os números ficam em `modelo/metricas.json` e a matriz de confusão em `modelo/c
 
 As confusões mais comuns são jararaca com cascavel e coral verdadeira com falsa-coral.
 
-## Créditos
-
-Foto de fundo (`web/floresta.jpg`): Jay, [Flickr](https://www.flickr.com/photos/jaybock/20583529848/),
-licença [CC BY 2.0](https://creativecommons.org/licenses/by/2.0).
-
 ## Limites
 
 A foto ajuda a equipe, mas não decide o tratamento. O soro é escolhido pelos sinais do paciente, e
