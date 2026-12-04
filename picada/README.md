@@ -4,6 +4,10 @@ Módulo da plataforma AMpolo para a pessoa picada, ou para quem está com ela. E
 animal, o modelo indica a espécie provável e o soro correspondente, e a página mostra as unidades
 com esse soro em estoque, ordenadas pelo tempo de viagem. Os dados de estoque vêm da rede AMpolo.
 
+A lista de unidades vem ordenada da mais próxima para a mais distante, sem tempo nem distância
+na tela, porque essas medidas seriam imprecisas. O botão de cada unidade abre o caminho no Google
+Maps.
+
 O módulo roda separado da aplicação da equipe. Ele só consulta a rota pública
 `/api/onde-tem-soro` de um nó da rede.
 
@@ -72,6 +76,11 @@ Os números ficam em `modelo/metricas.json` e a matriz de confusão em `modelo/c
 | Coral verdadeira dita não peçonhenta | 15 de 198 fotos |
 
 As confusões mais comuns são jararaca com cascavel e coral verdadeira com falsa-coral.
+
+## Créditos
+
+Foto de fundo (`web/floresta.jpg`): Jay, [Flickr](https://www.flickr.com/photos/jaybock/20583529848/),
+licença [CC BY 2.0](https://creativecommons.org/licenses/by/2.0).
 
 ## Limites
 
