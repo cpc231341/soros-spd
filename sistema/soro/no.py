@@ -33,6 +33,7 @@ import uuid
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
+from collections.abc import Callable
 
 from . import surto
 from .config import Rede
@@ -56,6 +57,7 @@ class No:
         self._cache_versao = -1
         self._cache = None
         self._hoje = hoje or date.today
+        self.vizinho_suspeito: Callable[[str], bool] = lambda _uid: False
 
     # --- utilidades ---------------------------------------------------------
     def hoje(self) -> date:
@@ -286,12 +288,27 @@ class No:
     def pedir(self, soro: str, qtd, por: str | None = None) -> dict:
         self._soro_valido(soro)
         qtd = self._qtd(qtd)
-        if not self.u.pai:
+
+        pai = self.u.pai
+        if not pai:
             raise ErroNegocio("Esta unidade não tem fornecedor na rede")
-        pid = uuid.uuid4().hex[:12]
-        pedido = {"id": pid, "unidade": self.u.id, "para": self.u.pai, "soro": soro, "qtd": qtd,
-                  "data": self.hoje().isoformat(), "por": por}
-        self.diario.acrescentar("pedido", pid, pedido)
+
+        avo = self.rede.unidade(pai).pai
+        fornecedor = pai
+
+        if avo is not None and self.vizinho_suspeito(pai):
+            fornecedor = avo
+
+        pedido = {
+            "id": uuid.uuid4().hex[:12],
+            "unidade": self.u.id,
+            "para": fornecedor,
+            "soro": soro,
+            "qtd": qtd,
+            "data": self.hoje().isoformat(),
+            "por": por,
+        }
+        self.diario.acrescentar("pedido", pedido["id"], pedido)
         return pedido
 
     def pedidos_abertos(self, para: str | None = None) -> list[dict]:

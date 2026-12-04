@@ -414,12 +414,12 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
 
 
 class ServidorNo:
-    """Junta nó, sincronizador, vigilância periódica e servidor HTTP (uvicorn)."""
 
     def __init__(self, no: No, intervalo_sync: float | None = None, host: str | None = None):
         self.no = no
         intervalo_sync = intervalo_sync or float(no.rede.param("intervalo_sincronizacao_s", 2.0))
         self.sync = Sincronizador(no, intervalo_sync)
+        no.vizinho_suspeito = self.sync.vizinho_suspeito
         self.app = criar_app(no, self.sync)
         self.http = uvicorn.Server(uvicorn.Config(self.app, host=host or no.u.host, port=no.u.porta,
                                                   log_level="warning", access_log=False))

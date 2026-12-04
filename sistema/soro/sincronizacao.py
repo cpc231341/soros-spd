@@ -1,17 +1,3 @@
-"""Sincronização entre vizinhos por anti-entropia (gossip).
-
-A cada intervalo, o nó escolhe um vizinho ao acaso e faz uma troca em duas
-etapas (push-pull):
-
-1. envia ``POST /sync`` com o seu vetor de versões e os últimos contatos;
-   o vizinho responde com os eventos que faltam ao nó e o vetor dele;
-2. o nó grava o que recebeu e envia ``POST /sync/eventos`` com o que falta
-   ao vizinho.
-
-Se o vizinho estiver fora do ar, a troca falha e o nó tenta outro na próxima
-rodada. Nenhuma operação do usuário espera por isso: a sincronização roda numa
-thread separada.
-"""
 from __future__ import annotations
 
 import json
@@ -57,7 +43,6 @@ class Sincronizador:
                 self.trocar(self._rng.choice(self.vizinhos))
 
     def trocar(self, vizinho: str) -> bool:
-        """Uma rodada de anti-entropia com ``vizinho``. Devolve True se deu certo."""
         diario = self.no.diario
         url = self.no.rede.unidade(vizinho).url
         try:
@@ -85,3 +70,21 @@ class Sincronizador:
                 "vizinhos": [{"id": v, "nome": self.no.rede.unidade(v).nome,
                               "ultimo_ok_ha_s": None if s["ultimo_ok"] is None else round(agora - s["ultimo_ok"], 1),
                               "erro": s["erro"]} for v, s in self.situacao.items()]}
+
+    def vizinho_suspeito(self, uid: str, *, janela_s: float = 30.0) -> bool:
+        estado = self.situacao.get(uid)
+        if estado is None:
+            return False
+
+        ultima_falha = estado["ultima_falha"]
+        ultimo_ok = estado["ultimo_ok"]
+
+        if ultima_falha is None:
+            return False
+
+        idade_falha = time.time() - ultima_falha
+
+        return (
+            0 <= idade_falha <= janela_s
+            and (ultimo_ok is None or ultima_falha > ultimo_ok)
+        )
