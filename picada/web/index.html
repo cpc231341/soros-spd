@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0D3F34">
+<title>Fui picado · AMpolo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --rio: #2A6F5E; --mata: #0D3F34; --texto: #111A17; --fundo: #F5F7F6;
+    --suave: #EAF2EE; --texto2: #65716B; --borda: #DCE4DF; --alerta: #B3261E; --alerta-fundo: #FCEDEC;
+    --aviso: #8A5A00; --aviso-fundo: #FFF4DC;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Red Hat Text", system-ui, sans-serif; color: var(--texto);
+         background: var(--fundo); line-height: 1.45; }
+  header { background: var(--mata); color: #fff; padding: 14px 16px; display: flex; align-items: center;
+           justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
+  header small { display: block; opacity: .75; font-weight: 400; font-size: .8rem; }
+  .ligar { background: var(--alerta); color: #fff; text-decoration: none; font-weight: 700;
+           padding: 10px 16px; border-radius: 999px; white-space: nowrap; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+  .urgente { background: var(--alerta-fundo); border: 1px solid #F2C4C0; color: #5C1410; border-radius: 12px;
+             padding: 12px 14px; font-weight: 500; }
+  section { background: #fff; border: 1px solid var(--borda); border-radius: 14px; padding: 16px; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  p { margin: 0 0 8px; }
+  .muted { color: var(--texto2); font-size: .9rem; }
+  .botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button, .botao { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 13px 12px;
+                   cursor: pointer; text-align: center; }
+  .primario { background: var(--rio); color: #fff; }
+  .secundario { background: var(--suave); color: var(--mata); }
+  button:disabled { opacity: .55; cursor: wait; }
+  input[type=file] { display: none; }
+  #previa { display: none; width: 100%; max-height: 300px; object-fit: contain; border-radius: 10px;
+            background: var(--suave); margin-top: 12px; }
+  #resultado { display: none; margin-top: 14px; }
+  .classe { font-size: 1.2rem; font-weight: 700; margin-bottom: 2px; }
+  .barra { height: 8px; background: var(--suave); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
+  .barra > div { height: 100%; background: var(--rio); }
+  .etiqueta { display: inline-block; font-size: .8rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+              margin-bottom: 8px; }
+  .pec { background: var(--alerta-fundo); color: var(--alerta); }
+  .naopec { background: var(--suave); color: var(--mata); }
+  .incerto { background: var(--aviso-fundo); color: var(--aviso); border-radius: 10px; padding: 10px 12px;
+             margin: 10px 0; font-size: .95rem; }
+  .soro { background: var(--suave); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .alternativas { margin: 10px 0 0; padding: 0; list-style: none; font-size: .9rem; color: var(--texto2); }
+  .alternativas li { display: flex; justify-content: space-between; border-top: 1px solid var(--borda);
+                     padding: 6px 0; }
+  ul.lista { margin: 0; padding-left: 20px; }
+  ul.lista li { margin-bottom: 4px; }
+  .nao li::marker { content: "✕  "; color: var(--alerta); }
+  .sim li::marker { content: "✓  "; color: var(--rio); }
+  .destino { border-top: 1px solid var(--borda); padding: 12px 0 4px; }
+  .destino:first-of-type { border-top: 0; padding-top: 4px; }
+  .destino strong { display: block; }
+  .tempo { font-size: 1.05rem; font-weight: 700; color: var(--mata); }
+  .acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .acoes a { font-size: .9rem; font-weight: 700; color: var(--rio); background: var(--suave);
+             text-decoration: none; padding: 7px 12px; border-radius: 8px; }
+  select { font: inherit; width: 100%; padding: 11px; border: 1px solid var(--borda); border-radius: 10px;
+           background: #fff; margin-top: 10px; }
+  .erro { color: var(--alerta); font-weight: 500; }
+  footer { max-width: 560px; margin: 0 auto; padding: 4px 16px 28px; color: var(--texto2); font-size: .8rem; }
+  footer a { color: inherit; }
+  @media (max-width: 360px) { .botoes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fui picado<small>Rede AMpolo · Amazonas</small></h1>
+  <a class="ligar" href="tel:192">Ligar 192</a>
+</header>
+
+<main>
+  <div class="urgente">Vá agora a uma unidade de saúde. Não espere sintomas e não perca tempo tentando pegar o animal.</div>
+
+  <section>
+    <h2>Foto do animal</h2>
+    <p class="muted">Se o animal já foi embora ou estiver perto, não chegue perto para fotografar. A equipe também
+      decide pelo que você sente.</p>
+    <div class="botoes">
+      <label class="botao primario" for="camera">Tirar foto</label>
+      <label class="botao secundario" for="galeria">Escolher da galeria</label>
+    </div>
+    <input id="camera" type="file" accept="image/*" capture="environment">
+    <input id="galeria" type="file" accept="image/*">
+    <img id="previa" alt="Foto enviada">
+    <div id="resultado" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2>Onde tem soro</h2>
+    <p class="muted">Unidades com soro em estoque, da mais rápida à mais demorada, pelo rio, estrada ou avião.</p>
+    <button class="primario" id="localizar" style="width:100%">Usar minha localização</button>
+    <select id="localidade" aria-label="Escolher a localidade">
+      <option value="">Ou escolha onde você está</option>
+    </select>
+    <div id="destinos" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2>Enquanto chega à unidade</h2>
+    <ul class="lista sim">
+      <li>Deite a pessoa e mantenha calma. Evite que ela ande ou corra.</li>
+      <li>Lave o local com água e sabão.</li>
+      <li>Tire anéis, pulseiras, relógio e calçado do lado picado.</li>
+      <li>Dê goles de água, se a pessoa estiver acordada.</li>
+    </ul>
+    <h2 style="margin-top:14px">Não faça</h2>
+    <ul class="lista nao">
+      <li>Torniquete ou garrote.</li>
+      <li>Cortar, furar ou chupar o local.</li>
+      <li>Passar folhas, pó de café, terra, querosene ou qualquer outra coisa.</li>
+      <li>Dar bebida alcoólica ou remédio caseiro.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  A identificação por foto é uma ajuda e pode errar. Quem decide o soro é a equipe de saúde.
+  Modelo treinado com fotos do iNaturalist (licenças CC). <a href="/api/modelo">Números do modelo</a>.
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let agravo = null;
+
+const pct = (x) => Math.round(x * 100) + "%";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+async function enviar(arquivo) {
+  if (!arquivo) return;
+  $("previa").src = URL.createObjectURL(arquivo);
+  $("previa").style.display = "block";
+  const caixa = $("resultado");
+  caixa.style.display = "block";
+  caixa.innerHTML = '<p class="muted">Analisando a foto...</p>';
+  const corpo = new FormData();
+  corpo.append("foto", arquivo);
+  try {
+    const r = await fetch("/api/identificar", {method: "POST", body: corpo});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Falha ao analisar");
+    mostrar(d);
+  } catch (e) {
+    caixa.innerHTML = `<p class="erro">${esc(e.message)}</p><p class="muted">Siga para a unidade de saúde mesmo assim.</p>`;
+  }
+}
+
+function mostrar(d) {
+  agravo = d.seguro ? d.agravo : null;
+  const etiqueta = d.peconhento
+    ? '<span class="etiqueta pec">Peçonhento</span>'
+    : '<span class="etiqueta naopec">Provavelmente não peçonhento</span>';
+  const incerto = d.seguro ? "" :
+    `<div class="incerto">Não deu para ter certeza pela foto. Conte à equipe como era o animal (cor, tamanho,
+     formato da cabeça) e vá à unidade do mesmo jeito.</div>`;
+  const alternativas = d.alternativas.map((a) =>
+    `<li><span>${esc(a.nome)}</span><span>${pct(a.confianca)}</span></li>`).join("");
+  $("resultado").innerHTML = `
+    ${etiqueta}
+    <div class="classe">${esc(d.nome)}</div>
+    <div class="muted">Também chamada de ${esc(d.popular)}</div>
+    <div class="barra"><div style="width:${pct(d.confianca)}"></div></div>
+    <div class="muted">Confiança do modelo: ${pct(d.confianca)}</div>
+    ${incerto}
+    <div class="soro"><strong>Soro usado para esse animal</strong><br>${esc(d.soro)}<br><span class="muted">Quem decide se precisa e quanto é a equipe de saúde.</span></div>
+    ${d.peconhento ? "" : '<p class="muted" style="margin-top:10px">Mesmo assim, procure atendimento: a foto pode enganar e algumas cobras não peçonhentas também causam reação.</p>'}
+    <ul class="alternativas">${alternativas}</ul>`;
+  if (ultimaBusca) buscar(ultimaBusca);
+}
+
+let ultimaBusca = null;
+
+async function buscar(params) {
+  ultimaBusca = params;
+  const caixa = $("destinos");
+  caixa.innerHTML = '<p class="muted" style="margin-top:12px">Procurando...</p>';
+  const q = new URLSearchParams(params);
+  if (agravo) q.set("agravo", agravo);
+  try {
+    const r = await fetch("/api/onde-tem-soro?" + q);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Falha na busca");
+    if (!d.destinos.length) {
+      caixa.innerHTML = '<p class="erro" style="margin-top:12px">Nenhuma unidade com soro encontrada. Ligue 192.</p>';
+      return;
+    }
+    const origem = d.distancia_km != null ? `Saindo de ${esc(d.origem_nome)} (a ${d.distancia_km} km de você)` : `Saindo de ${esc(d.origem_nome)}`;
+    caixa.innerHTML = `<p class="muted" style="margin-top:12px">${origem}</p>` + d.destinos.map((x) => {
+      const est = x.estabelecimento || {};
+      const caminho = (x.trajeto || []).map((p) => `${esc(p.para_nome)}${p.modo ? " (" + esc(p.modo) + ")" : ""}`).join(" → ");
+      const tel = est.telefone ? `<a href="tel:${esc(est.telefone.replace(/\D/g, ""))}">Ligar ${esc(est.telefone)}</a>` : "";
+      return `<div class="destino">
+        <span class="tempo">${x.horas < 1 ? Math.round(x.horas * 60) + " min" : x.horas.toFixed(1).replace(".", ",") + " h"}</span>
+        <strong>${esc(est.nome || x.nome)}</strong>
+        <span class="muted">${esc(x.nome)}${caminho ? " · " + caminho : ""}</span>
+        ${x.acima_do_limite ? '<div class="incerto">Mais longe do que o recomendado. Ligue 192 para combinar o transporte.</div>' : ""}
+        <div class="acoes">${tel}<a href="https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lon}" target="_blank" rel="noopener">Abrir no mapa</a></div>
+      </div>`;
+    }).join("");
+  } catch (e) {
+    caixa.innerHTML = `<p class="erro" style="margin-top:12px">${esc(e.message)}</p>`;
+  }
+}
+
+$("camera").addEventListener("change", (e) => enviar(e.target.files[0]));
+$("galeria").addEventListener("change", (e) => enviar(e.target.files[0]));
+
+$("localizar").addEventListener("click", () => {
+  if (!navigator.geolocation) { $("destinos").innerHTML = '<p class="erro">Escolha a localidade na lista.</p>'; return; }
+  $("localizar").disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    (p) => { $("localizar").disabled = false; buscar({lat: p.coords.latitude, lon: p.coords.longitude}); },
+    () => { $("localizar").disabled = false; $("destinos").innerHTML = '<p class="erro" style="margin-top:12px">Sem acesso à localização. Escolha a localidade na lista.</p>'; },
+    {enableHighAccuracy: true, timeout: 10000});
+});
+
+$("localidade").addEventListener("change", (e) => { if (e.target.value) buscar({local: e.target.value}); });
+
+fetch("/api/localidades").then((r) => r.ok ? r.json() : null).then((d) => {
+  if (!d) return;
+  for (const l of [...d.localidades].sort((a, b) => a.nome.localeCompare(b.nome))) {
+    $("localidade").insertAdjacentHTML("beforeend", `<option value="${esc(l.id)}">${esc(l.nome)}</option>`);
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>
