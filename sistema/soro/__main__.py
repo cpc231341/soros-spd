@@ -173,7 +173,7 @@ def main(argv=None):
         sp.add_argument("--porta-base", type=int, help="renumera as portas a partir deste valor")
         if dados:
             sp.add_argument("--dados", default=str(RAIZ / "dados"), help="pasta dos bancos SQLite")
-            sp.add_argument("--intervalo", type=float, help="segundos entre sincronizações")
+            sp.add_argument("--intervalo", type=float, help="segundos de espera depois de uma mudança antes de sincronizar")
 
     s = sub.add_parser("no", help="sobe um nó")
     s.add_argument("unidade")

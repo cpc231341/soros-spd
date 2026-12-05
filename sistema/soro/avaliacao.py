@@ -126,7 +126,7 @@ def avaliar(args) -> None:
     base = args.porta_base or 18000
     cfg = Namespace(config=args.config, dados=pasta, porta_base=base, intervalo=0.5)
     rede = carregar_rede(cfg)
-    resultados = {"intervalo_sincronizacao_s": 0.5, "nos": len(rede.unidades)}
+    resultados = {"sync_espera_s": 0.5, "nos": len(rede.unidades)}
     procs = {}
     print(f"Subindo {len(rede.unidades)} nós em processos separados (dados em {pasta})...")
     try:

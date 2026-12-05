@@ -418,7 +418,19 @@ class No:
         if uid == self.u.id:
             return True
         idade = self.idade(uid)
-        return idade is None or idade <= float(self.rede.param("unidade_inativa_s", 60))
+        return idade is None or idade <= self.limite_inatividade()
+
+    def limite_inatividade(self) -> float:
+        """Segundos sem notícia a partir dos quais uma unidade é dada como fora do ar.
+
+        Com a rede parada, cada nó verifica os vizinhos no máximo a cada ``sync_teto_max_s``,
+        então a notícia de um nó saudável pode levar até umas duas verificações para chegar.
+        O limite nunca fica abaixo disso, para a rede quieta não parecer caída. Falha de um
+        vizinho direto é percebida antes, pela suspeita do sincronizador.
+        """
+        p = self.rede.param
+        return max(float(p("unidade_inativa_s", 60)),
+                   2 * float(p("sync_teto_max_s", 1800)) + float(p("sync_reenvio_max_s", 120)))
 
     def atendente_do_pedido(self, unidade: str, para: str | None = None) -> str | None:
         """Quem deve atender o pedido de ``unidade`` agora.

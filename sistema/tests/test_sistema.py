@@ -258,6 +258,67 @@ class TestInvariante(Base):
         self.assertEqual(r["por_soro"]["SAB"]["diferenca"], -3)
 
 
+class TestSincronizacaoAdaptativa(Base):
+    """A troca acontece quando há mudança; parada, a rede quase não conversa."""
+
+    def subir(self, *uids, **parametros):
+        from soro.servidor import ServidorNo
+        self.rede.parametros.update({"sync_espera_s": 0.2, "sync_teto_min_s": 1.0, "sync_teto_max_s": 30.0,
+                                     "sync_reenvio_max_s": 0.8, **parametros})
+        for i, u in enumerate(self.rede.unidades.values()):
+            u.porta = 19200 + i
+        servidores = {}
+        for uid in uids:
+            servidores[uid] = ServidorNo(self.no(uid), intervalo_sync=None)
+            servidores[uid].iniciar(bloquear=False)
+        self.addCleanup(lambda: [s.parar() for s in servidores.values()])
+        return servidores
+
+    def esperar(self, condicao, limite=5.0):
+        fim = time.time() + limite
+        while time.time() < fim:
+            if condicao():
+                return time.time()
+            time.sleep(0.02)
+        self.fail("condição não foi atingida no tempo")
+
+    def test_teto_depende_do_movimento_do_no(self):
+        from soro.sincronizacao import Sincronizador
+        self.rede.parametros.update({"sync_teto_min_s": 60, "sync_teto_max_s": 1800})
+        calmo, agitado = self.no("uarini"), self.no("benjamin")
+        agitado.registrar_entrada("SAB", "B1", "2027-12-31", 100)
+        for _ in range(95):
+            agitado.atender("escorpionico", "leve", 0)
+        self.assertEqual(Sincronizador(calmo).teto(), 1800)     # sem eventos: teto máximo
+        self.assertEqual(Sincronizador(agitado).teto(), 86400 / 96)  # 95 casos sem soro + 1 entrada: 15 min
+
+    def test_mudanca_chega_logo_e_rede_parada_quase_nao_troca(self):
+        s = self.subir("benjamin", "atalaia")
+        a, b = s["benjamin"], s["atalaia"]
+        time.sleep(1.0)  # passa a troca inicial
+        antes = a.sync.metricas["trocas_ok"] + b.sync.metricas["trocas_ok"]
+        time.sleep(3.0)
+        ociosas = a.sync.metricas["trocas_ok"] + b.sync.metricas["trocas_ok"] - antes
+        self.assertLessEqual(ociosas, 4)  # verificação dobra: 1 s, 2 s, 4 s...; com intervalo fixo de 0,2 s seriam 30
+        inicio = time.time()
+        a.no.atender("escorpionico", "leve", 0, caso_id="c1")
+        chegou = self.esperar(lambda: b.no.casos())
+        self.assertLess(chegou - inicio, 1.5)
+
+    def test_mudanca_atravessa_varios_nos(self):
+        s = self.subir("umariacu", "tabatinga", "tefe")
+        s["umariacu"].no.atender("escorpionico", "leve", 0, caso_id="longe")
+        self.esperar(lambda: s["tefe"].no.casos(), limite=4.0)
+
+    def test_vizinho_fora_do_ar_recebe_quando_volta(self):
+        s = self.subir("umariacu")
+        s["umariacu"].no.atender("escorpionico", "leve", 0, caso_id="pendente")
+        self.esperar(lambda: s["umariacu"].sync.pendentes.get("tabatinga", 0) >= 1)
+        polo = self.subir("tabatinga")["tabatinga"]
+        self.esperar(lambda: polo.no.casos(), limite=4.0)
+        self.esperar(lambda: not s["umariacu"].sync.pendentes)
+
+
 GESTOR = {"login": "teste", "tipo": "gestor", "unidade": "fvs"}
 
 
@@ -660,7 +721,7 @@ class TestPedidosComFornecedorFora(Base):
         self.assertEqual(fvs.pedidos_abertos("fvs"), [])
         # Outro nó que só soube do polo há uma hora: o pedido passa à secretaria.
         outro = self.no("tefe")
-        outro.diario.juntar_contatos({"tabatinga": outro.relogio.agora() - 3600})
+        outro.diario.juntar_contatos({"tabatinga": outro.relogio.agora() - 3 * outro.limite_inatividade()})
         trocar(posto, outro)
         self.assertEqual(outro.atendente_do_pedido("atalaia"), "fvs")
         self.assertEqual([(p["id"], p["atendente"]) for p in outro.pedidos_abertos("fvs")], [(pedido["id"], "fvs")])
@@ -700,7 +761,7 @@ class TestEncaminhamentoAoAvo(Base):
         posto, outro = self.no("atalaia"), self.no("tefe")
         pedido = posto.pedir("SAB", 10)
         trocar(posto, outro)
-        outro.diario.juntar_contatos({"tabatinga": outro.relogio.agora() - 3600})
+        outro.diario.juntar_contatos({"tabatinga": outro.relogio.agora() - 3 * outro.limite_inatividade()})
         self.assertEqual(outro.atendente_do_pedido("atalaia", pedido["para"]), "fvs")
 
     def test_pedido_criado_para_o_avo_nao_volta_ao_pai_so_porque_o_pai_reapareceu(self):
@@ -716,6 +777,12 @@ class TestEncaminhamentoAoAvo(Base):
         polo.vizinho_suspeito = lambda uid: True
         self.assertEqual(polo.pedir("SAB", 5)["para"], "fvs")
 
+    def test_rede_parada_nao_parece_caida(self):
+        # Com sincronização adaptativa, um nó saudável pode passar até o teto sem dar notícia.
+        posto = self.no("atalaia")
+        posto.diario.juntar_contatos({"tabatinga": posto.relogio.agora() - posto.rede.param("sync_teto_max_s")})
+        self.assertTrue(posto.unidade_ativa("tabatinga"))
+
     def test_vizinho_suspeito_do_sincronizador(self):
         sync = Sincronizador(self.no("atalaia"), 2.0)
         agora = time.time()
@@ -725,7 +792,7 @@ class TestEncaminhamentoAoAvo(Base):
         self.assertTrue(sync.vizinho_suspeito("tabatinga"))                    # falhou há 5 s
         sync.situacao["tabatinga"].update({"ultima_falha": agora - 5, "ultimo_ok": agora - 1})
         self.assertFalse(sync.vizinho_suspeito("tabatinga"))                   # deu certo depois
-        sync.situacao["tabatinga"].update({"ultima_falha": agora - 120, "ultimo_ok": None})
+        sync.situacao["tabatinga"].update({"ultima_falha": agora - 3 * sync.reenvio_max, "ultimo_ok": None})
         self.assertFalse(sync.vizinho_suspeito("tabatinga"))                   # falha antiga, fora da janela
         self.assertFalse(sync.vizinho_suspeito("desconhecido"))                # quem não é vizinho
 

@@ -140,7 +140,7 @@ def carregar_exemplo(rede, semente: int = 7) -> None:
     print(f"  {total} atendimentos registrados")
 
     print("Esperando a sincronização...")
-    time.sleep(3 * float(rede.param("intervalo_sincronizacao_s", 2.0)))
+    time.sleep(3 * float(rede.param("sync_espera_s", 2.0)))
 
     polo = rede.unidade("tabatinga") if "tabatinga" in rede.unidades else None
     if polo and "atalaia" in polo.abastece:

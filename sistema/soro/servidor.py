@@ -477,7 +477,6 @@ class ServidorNo:
                  segredo: bytes | None = None):
         self.no = no
         self.segredo = segredo if segredo is not None else assinatura.segredo_da_rede()
-        intervalo_sync = intervalo_sync or float(no.rede.param("intervalo_sincronizacao_s", 2.0))
         self.sync = Sincronizador(no, intervalo_sync, self.segredo)
         no.vizinho_suspeito = self.sync.vizinho_suspeito
         self.app = criar_app(no, self.sync, self.segredo)
@@ -488,8 +487,13 @@ class ServidorNo:
         self._thread_http: threading.Thread | None = None
 
     def _vigiar(self):
+        """Recalcula os alertas quando chega caso novo, e no máximo uma vez por hora sem novidade."""
         intervalo = float(self.no.rede.param("intervalo_vigilancia_s", 10.0))
+        versao, ultima = None, 0.0
         while not self._parar.wait(intervalo):
+            if self.no.diario.versao == versao and time.time() - ultima < 3600:
+                continue
+            versao, ultima = self.no.diario.versao, time.time()
             try:
                 self.no.vigiar()
             except Exception:
