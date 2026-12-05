@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Fotos baixadas do iNaturalist (refeitas com coletar.py)
+dados/imagens/
+
+# Pesos do modelo: passam de 100 MB, refeitos com treinar.py
+modelo/*.pt

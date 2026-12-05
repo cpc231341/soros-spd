@@ -2,6 +2,7 @@
 !/.gitignore
 !/AGENTS.md
 !/sistema/
+!/picada/
 
 !/packages/
 !/package.json

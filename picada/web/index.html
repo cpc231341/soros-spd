@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E2A22">
+<title>Fui picado · AMpolo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;900&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --dossel: #0E2A22; --dossel-2: #143A2F; --folha: #5FA36F; --folha-clara: #A9D3A6;
+    --papel: #F1EEE6; --papel-2: rgba(241, 238, 230, .72); --linha: rgba(241, 238, 230, .14);
+    --urucum: #C8361F; --urucum-escuro: #9E2715; --agua: #2B1D14; --ambar: #E7B04B;
+    --vidro: rgba(12, 36, 29, .74);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; min-height: 100vh; background: var(--dossel); color: var(--papel);
+         font: 400 1.0625rem/1.55 "Red Hat Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--ambar); outline-offset: 3px; border-radius: 6px; }
+
+  /* Cena: um canvas fixo com os rios e as gotas de soro correndo por eles */
+  .cena { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none;
+          background: radial-gradient(90% 60% at 50% 0%, #17463A 0%, transparent 70%),
+                      radial-gradient(70% 50% at 0% 60%, rgba(95, 163, 111, .12) 0%, transparent 70%),
+                      radial-gradient(80% 60% at 100% 100%, rgba(43, 29, 20, .7) 0%, transparent 70%), var(--dossel); }
+  #fluxo { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .veu { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(14, 42, 34, 0) 40%, rgba(14, 42, 34, .7) 100%);
+         opacity: .4; will-change: opacity; }
+
+  .topo { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+          gap: 12px; padding: max(12px, env(safe-area-inset-top)) 18px 12px;
+          transition: background .3s, border-color .3s; border-bottom: 1px solid transparent; }
+  .topo.solido { background: rgba(14, 42, 34, .94);
+                 border-color: var(--linha); }
+  .marca { font: 700 1rem/1 "Red Hat Display", sans-serif; letter-spacing: .01em; display: flex; gap: 8px; align-items: center; text-decoration: none; }
+  .marca svg { width: 22px; height: 22px; color: var(--folha-clara); }
+  .ligar { display: inline-flex; align-items: center; gap: 8px; background: var(--urucum); color: #fff; text-decoration: none;
+           font-weight: 700; padding: 10px 16px; border-radius: 999px; box-shadow: 0 0 0 0 rgba(200, 54, 31, .5); }
+  .ligar svg { width: 18px; height: 18px; }
+
+  main { position: relative; z-index: 1; }
+  .abertura { min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end;
+              padding: 96px 22px 13vh; max-width: 720px; }
+  .abertura h1 { font: 900 clamp(3.4rem, 15vw, 6.6rem)/.88 "Red Hat Display", sans-serif; letter-spacing: -.035em;
+                 margin: 0 0 18px; text-wrap: balance; }
+  .abertura p { font-size: 1.18rem; max-width: 34ch; margin: 0 0 28px; color: var(--papel-2); }
+  .acoes { display: grid; gap: 12px; max-width: 420px; }
+  .botao { display: flex; align-items: center; justify-content: center; gap: 10px; font: 700 1.08rem/1 "Red Hat Text", sans-serif;
+           border: 0; border-radius: 16px; padding: 18px 20px; cursor: pointer; text-decoration: none; transition: transform .15s, background .2s; }
+  .botao:active { transform: scale(.98); }
+  .botao svg { width: 22px; height: 22px; flex: none; }
+  .botao.foto-btn { background: var(--papel); color: var(--dossel); }
+  .botao.foto-btn:hover { background: #fff; }
+  .botao.urgente { background: var(--urucum); color: #fff; }
+  .botao.urgente:hover { background: var(--urucum-escuro); }
+  .botao.leve { background: rgba(241, 238, 230, .10); color: var(--papel); border: 1px solid var(--linha); }
+  .botao.leve:hover { background: rgba(241, 238, 230, .16); }
+  .galeria { background: none; border: 0; color: var(--papel-2); font: 500 .98rem "Red Hat Text", sans-serif; padding: 6px 0;
+             text-decoration: underline; text-underline-offset: 4px; cursor: pointer; justify-self: start; }
+  .descer { margin-top: 34px; display: inline-flex; gap: 8px; align-items: center; color: var(--papel-2); font-size: .95rem; text-decoration: none; }
+  .descer svg { width: 18px; height: 18px; animation: boiar 2.4s ease-in-out infinite; }
+  @keyframes boiar { 50% { transform: translateY(5px); } }
+  input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  .folhas { display: grid; gap: 18px; padding: 0 14px 40px; max-width: 640px; margin: 0 auto; }
+  .folha { background: linear-gradient(180deg, rgba(20, 58, 47, .93), rgba(12, 36, 29, .95));
+           border: 1px solid var(--linha); border-radius: 26px; padding: 24px 22px; }
+  .folha h2 { font: 700 1.6rem/1.1 "Red Hat Display", sans-serif; letter-spacing: -.015em; margin: 0 0 8px; }
+  .folha > p { color: var(--papel-2); margin: 0 0 18px; max-width: 46ch; }
+
+  #previa { display: none; width: 100%; max-height: 340px; object-fit: cover; border-radius: 18px; margin: 4px 0 18px; }
+  .especie { font: 800 1.9rem/1.05 "Red Hat Display", sans-serif; letter-spacing: -.02em; margin: 6px 0 4px; }
+  .popular { color: var(--papel-2); margin: 0 0 14px; }
+  .selo { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: .9rem; padding: 6px 12px; border-radius: 999px; }
+  .selo::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .selo.pec { background: rgba(200, 54, 31, .18); color: #FF9C86; }
+  .selo.naopec { background: rgba(95, 163, 111, .2); color: var(--folha-clara); }
+  .confianca { display: flex; align-items: center; gap: 12px; font-size: .95rem; color: var(--papel-2); }
+  .confianca .barra { flex: 1; height: 6px; border-radius: 999px; background: rgba(241, 238, 230, .14); overflow: hidden; }
+  .confianca .barra i { display: block; height: 100%; background: var(--folha); border-radius: 999px; }
+  .aviso { background: rgba(231, 176, 75, .14); border: 1px solid rgba(231, 176, 75, .35); color: #F6D9A1;
+           border-radius: 14px; padding: 12px 14px; margin: 14px 0 0; }
+  .soro-box { border-left: 3px solid var(--folha); padding: 4px 0 4px 14px; margin: 18px 0 0; }
+  .soro-box strong { display: block; font-size: .92rem; color: var(--papel-2); font-weight: 500; }
+  .soro-box span { font-size: 1.1rem; font-weight: 700; }
+  .soro-box small { display: block; color: var(--papel-2); margin-top: 4px; }
+  .outras { list-style: none; padding: 0; margin: 18px 0 0; font-size: .95rem; color: var(--papel-2); }
+  .outras li { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--linha); }
+
+  .busca { display: grid; gap: 10px; }
+  select { font: inherit; width: 100%; padding: 15px 14px; border-radius: 14px; border: 1px solid var(--linha);
+           background: rgba(241, 238, 230, .08); color: var(--papel); appearance: none;
+           background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F1EEE6' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+           background-repeat: no-repeat; background-position: right 14px center; background-size: 18px; }
+  select option { color: #111; }
+  .lugares { list-style: none; padding: 0; margin: 18px 0 0; counter-reset: lugar; }
+  .lugar { display: grid; grid-template-columns: 40px 1fr; gap: 4px 14px; padding: 16px 0; border-top: 1px solid var(--linha); }
+  .lugar::before { counter-increment: lugar; content: counter(lugar); grid-row: span 3; width: 40px; height: 40px; border-radius: 50%;
+                   display: grid; place-items: center; font: 800 1.05rem "Red Hat Display", sans-serif;
+                   background: rgba(95, 163, 111, .18); color: var(--folha-clara); }
+  .lugar:first-child::before { background: var(--folha); color: var(--dossel); }
+  .lugar strong { font-size: 1.08rem; line-height: 1.3; }
+  .lugar .cidade { color: var(--papel-2); font-size: .95rem; }
+  .lugar .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .pilula { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: .92rem; text-decoration: none;
+            padding: 9px 14px; border-radius: 999px; background: rgba(241, 238, 230, .1); border: 1px solid var(--linha); }
+  .pilula svg { width: 16px; height: 16px; }
+  .pilula.mapa { background: var(--papel); color: var(--dossel); border-color: transparent; }
+  .estado { color: var(--papel-2); margin: 16px 0 0; }
+  .erro { color: #FFB4A3; }
+
+  .cuidados { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .cuidados h3 { font: 700 1.08rem "Red Hat Display", sans-serif; margin: 0 0 10px; }
+  .cuidados ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  .cuidados li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; line-height: 1.4; }
+  .cuidados li svg { width: 20px; height: 20px; margin-top: 1px; }
+  .faca svg { color: var(--folha-clara); }
+  .nao svg { color: #FF9C86; }
+
+  footer { position: relative; z-index: 1; max-width: 640px; margin: 0 auto; padding: 8px 24px 48px; color: var(--papel-2); font-size: .85rem; }
+  footer p { margin: 0 0 6px; }
+
+  @media (min-width: 900px) {
+    .abertura { margin: 0 auto; align-items: center; justify-content: center; text-align: center; padding-bottom: 10vh; }
+    .abertura p { margin-left: auto; margin-right: auto; }
+    .acoes { width: 420px; }
+    .galeria { justify-self: center; }
+  }
+  @media (max-width: 520px) { .cuidados { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="cena" aria-hidden="true">
+  <canvas id="fluxo"></canvas>
+  <div class="veu" id="veu"></div>
+</div>
+
+<header class="topo" id="topo">
+  <a class="marca" href="#inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21c.5-4.5 2.5-8 7-10"/><path d="M9 18c6.2 0 10.5-3.5 11-15-6.6 0-11.3 2.4-12.5 8.5"/></svg>AMpolo</a>
+  <a class="ligar" href="tel:192"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>Ligar 192</a>
+</header>
+
+<main id="inicio">
+  <section class="abertura">
+    <h1>Foi picado?</h1>
+    <p>Vá agora para a unidade de saúde mais próxima. A foto do animal ajuda a equipe, mas não pode atrasar a viagem.</p>
+    <div class="acoes">
+      <label class="botao foto-btn" for="camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.5"/></svg>Fotografar o animal</label>
+      <a class="botao urgente" href="#soro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>Ver onde tem soro</a>
+      <label class="galeria" for="galeria">Escolher uma foto da galeria</label>
+    </div>
+    <input id="camera" type="file" accept="image/*" capture="environment">
+    <input id="galeria" type="file" accept="image/*">
+  </section>
+
+  <div class="folhas">
+    <section class="folha" id="animal" aria-live="polite">
+      <h2>O animal</h2>
+      <p id="animal-dica">Se ele estiver perto, não chegue mais perto para fotografar. A equipe também decide pelo que você sente.</p>
+      <img id="previa" alt="Foto enviada do animal">
+      <div id="resultado"></div>
+    </section>
+
+    <section class="folha" id="soro">
+      <h2>Onde tem soro</h2>
+      <p>Unidades com soro em estoque, da mais próxima para a mais distante. O caminho e a distância aparecem no mapa.</p>
+      <div class="busca">
+        <button class="botao leve" id="localizar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>Usar minha localização</button>
+        <label for="localidade" class="estado" style="margin:4px 0 0">Ou escolha onde você está</label>
+        <select id="localidade"><option value="">Escolher localidade</option></select>
+      </div>
+      <div id="destinos" aria-live="polite"></div>
+    </section>
+
+    <section class="folha" id="cuidados">
+      <h2>Até chegar à unidade</h2>
+      <div class="cuidados">
+        <div class="faca">
+          <h3>Faça</h3>
+          <ul>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Deite a pessoa e mantenha calma. Evite que ela ande ou corra.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Lave o local com água e sabão.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Tire anéis, pulseiras, relógio e calçado do lado picado.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Dê goles de água, se a pessoa estiver acordada.</li>
+          </ul>
+        </div>
+        <div class="nao">
+          <h3>Não faça</h3>
+          <ul>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>Torniquete ou garrote.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>Cortar, furar ou chupar o local.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>Passar folhas, pó de café, terra ou querosene.</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>Dar bebida alcoólica ou remédio caseiro.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <p>A identificação pela foto pode errar. Quem decide o soro é a equipe de saúde.</p>
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pct = (x) => Math.round(x * 100) + "%";
+const movimento = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// --- fundo: rios com gotas de soro correndo ------------------------------------
+// Tudo é desenhado num canvas só, a cada quadro. A rolagem é suavizada (o fundo
+// alcança a página aos poucos) e a velocidade dela empurra as gotas, que depois
+// voltam ao ritmo normal.
+const tela = $("fluxo"), ctx = tela.getContext("2d");
+const CAMADAS = [  // linhas, quanto andam com a rolagem, cor, espessura, gotas por linha
+  {n: 14, k: .06, cor: "rgba(241, 238, 230, .07)", w: 1, gotas: 0},
+  {n: 8, k: .16, cor: "rgba(169, 211, 166, .15)", w: 1.4, gotas: 1},
+  {n: 4, k: .30, cor: "rgba(169, 211, 166, .32)", w: 2, gotas: 3},
+];
+let L = 0, A = 0, dpr = 1, faixa = 0, linhas = [], gotaImg;
+const estado = {y: scrollY, mx: 0, my: 0, alvoX: 0, alvoY: 0, bomba: 0, ultimo: scrollY, t0: performance.now()};
+
+function gerar() {
+  dpr = Math.min(devicePixelRatio || 1, 1.5);
+  L = innerWidth; A = innerHeight;
+  tela.width = Math.round(L * dpr); tela.height = Math.round(A * dpr);
+  faixa = A * 2;  // as linhas se repetem a cada duas alturas de tela
+  let semente = 7;
+  const acaso = () => (semente = (semente * 16807) % 2147483647) / 2147483647;
+  linhas = CAMADAS.map((c) => Array.from({length: c.n}, (_, i) => {
+    const y0 = faixa * (i + .2 + acaso() * .6) / c.n, a1 = 20 + acaso() * 50, a2 = 4 + acaso() * 10;
+    const f1 = 6.283 / (520 + acaso() * 600), f2 = 6.283 / (170 + acaso() * 170), g1 = acaso() * 6.283, g2 = acaso() * 6.283;
+    const inclina = (acaso() - .5) * A * .25, pts = [], acum = [0];
+    for (let x = -40; x <= L + 40; x += 10) {
+      pts.push([x, y0 + inclina * x / L + a1 * Math.sin(x * f1 + g1) + a2 * Math.sin(x * f2 + g2)]);
+      if (pts.length > 1) { const [a, b] = pts.slice(-2); acum.push(acum.at(-1) + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+    }
+    return {pts, acum, total: acum.at(-1), fase: Array.from({length: c.gotas}, () => acaso()),
+            vel: .7 + acaso() * .6, sentido: acaso() < .5 ? 1 : -1};
+  }));
+  // brilho da gota desenhado uma vez e reaproveitado
+  gotaImg = document.createElement("canvas"); gotaImg.width = gotaImg.height = 48;
+  const g = gotaImg.getContext("2d"), r = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+  r.addColorStop(0, "rgba(241, 238, 230, 1)"); r.addColorStop(.18, "rgba(226, 240, 200, .9)");
+  r.addColorStop(.45, "rgba(169, 211, 166, .25)"); r.addColorStop(1, "rgba(169, 211, 166, 0)");
+  g.fillStyle = r; g.fillRect(0, 0, 48, 48);
+}
+
+function ponto(linha, dist) {  // ponto da linha a uma distância do início (busca binária no comprimento)
+  const {acum, pts} = linha;
+  let lo = 0, hi = acum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (acum[m] < dist) lo = m; else hi = m; }
+  const t = (dist - acum[lo]) / ((acum[hi] - acum[lo]) || 1);
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * t, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * t];
+}
+
+function desenhar(agora) {
+  const dt = Math.min(.05, (agora - (estado.antes ?? agora)) / 1000);
+  estado.antes = agora;
+  estado.y += (scrollY - estado.y) * .14;  // rolagem suavizada
+  estado.bomba = estado.bomba * .94 + Math.min(60, Math.abs(scrollY - estado.ultimo)) * .05;
+  estado.ultimo = scrollY;
+  estado.mx += (estado.alvoX - estado.mx) * .06; estado.my += (estado.alvoY - estado.my) * .06;
+  $("veu").style.opacity = (.4 + Math.min(1, scrollY / A) * .6).toFixed(3);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, L, A);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  CAMADAS.forEach((c, ci) => {
+    const dx = estado.mx * (ci + 1), base = -estado.y * c.k + estado.my * (ci + 1);
+    ctx.strokeStyle = c.cor; ctx.lineWidth = c.w;
+    ctx.setLineDash(ci === 2 ? [2, 16] : []);
+    ctx.lineDashOffset = -(estado.fluxo * .35) % 18;
+    for (const linha of linhas[ci]) {
+      // desloca a linha e a repete na faixa, para nunca acabar ao rolar
+      let oy = ((base % faixa) + faixa) % faixa - faixa;
+      for (; oy < A + 120; oy += faixa) {
+        if (linha.pts[0][1] + oy > A + 150 && linha.pts.at(-1)[1] + oy > A + 150) continue;
+        ctx.beginPath();
+        linha.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x + dx, y + oy) : ctx.moveTo(x + dx, y + oy)));
+        ctx.stroke();
+        // gotas de soro: cabeça brilhante com rastro que some
+        for (const f of linha.fase) {
+          const anda = f * linha.total + linha.sentido * linha.vel * estado.fluxo;
+          const d = (anda % linha.total + linha.total) % linha.total;
+          for (let k = 8; k >= 1; k--) {
+            const [x, y] = ponto(linha, ((d - linha.sentido * k * 7) % linha.total + linha.total) % linha.total);
+            ctx.globalAlpha = (1 - k / 9) * .5;
+            ctx.drawImage(gotaImg, x + dx - 6, y + oy - 6, 12, 12);
+          }
+          const [x, y] = ponto(linha, d);
+          ctx.globalAlpha = 1;
+          const tam = ci === 2 ? 26 : 16;
+          ctx.drawImage(gotaImg, x + dx - tam / 2, y + oy - tam / 2, tam, tam);
+        }
+      }
+    }
+  });
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
+  // A rolagem bombeia: as gotas aceleram e depois voltam ao ritmo normal de 70 px/s.
+  estado.fluxo += 70 * (1 + estado.bomba * .6) * dt;
+  $("topo").classList.toggle("solido", scrollY > A * .6);
+  if (movimento) requestAnimationFrame(desenhar);
+}
+estado.fluxo = 0;
+gerar();
+let refazer;
+addEventListener("resize", () => { clearTimeout(refazer); refazer = setTimeout(() => { gerar(); if (!movimento) desenhar(performance.now()); }, 150); });
+if (movimento) {
+  addEventListener("pointermove", (e) => {
+    estado.alvoX = (e.clientX / innerWidth - .5) * -8;
+    estado.alvoY = (e.clientY / innerHeight - .5) * -6;
+  }, {passive: true});
+  requestAnimationFrame(desenhar);
+} else {
+  desenhar(performance.now());
+  addEventListener("scroll", () => { $("topo").classList.toggle("solido", scrollY > innerHeight * .6); }, {passive: true});
+}
+
+// --- foto e identificação ------------------------------------------------------
+let agravo = null;
+async function enviar(arquivo) {
+  if (!arquivo) return;
+  $("previa").src = URL.createObjectURL(arquivo);
+  $("previa").style.display = "block";
+  $("animal-dica").style.display = "none";
+  $("resultado").innerHTML = '<p class="estado">Analisando a foto...</p>';
+  $("animal").scrollIntoView({behavior: movimento ? "smooth" : "auto", block: "start"});
+  const corpo = new FormData();
+  corpo.append("foto", arquivo);
+  try {
+    const r = await fetch("/api/identificar", {method: "POST", body: corpo});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Não consegui analisar a foto");
+    mostrar(d);
+  } catch (e) {
+    $("resultado").innerHTML = `<p class="estado erro">${esc(e.message)}. Siga para a unidade de saúde mesmo assim.</p>`;
+  }
+}
+
+function mostrar(d) {
+  agravo = d.seguro ? d.agravo : null;
+  const selo = d.peconhento ? '<span class="selo pec">Peçonhento</span>' : '<span class="selo naopec">Provavelmente não peçonhento</span>';
+  const incerto = d.seguro ? "" : `<p class="aviso">Não deu para ter certeza pela foto. Conte à equipe como era o animal: cor, tamanho e formato da cabeça.</p>`;
+  const naoPec = d.peconhento ? "" : `<p class="aviso">Mesmo assim, procure atendimento. A foto pode enganar.</p>`;
+  $("resultado").innerHTML = `
+    ${selo}
+    <div class="especie">${esc(d.nome)}</div>
+    <p class="popular">Também chamada de ${esc(d.popular)}</p>
+    <div class="confianca"><span>Certeza do modelo</span><span class="barra"><i style="width:${pct(d.confianca)}"></i></span><strong>${pct(d.confianca)}</strong></div>
+    ${incerto}${naoPec}
+    <div class="soro-box"><strong>Soro usado para esse animal</strong><span>${esc(d.soro)}</span>
+      <small>Quem decide se precisa e quanto é a equipe de saúde.</small></div>
+    <ul class="outras">${d.alternativas.slice(1).map((a) => `<li><span>${esc(a.nome)}</span><span>${pct(a.confianca)}</span></li>`).join("")}</ul>`;
+  if (ultimaBusca) buscar(ultimaBusca);
+}
+
+$("camera").addEventListener("change", (e) => enviar(e.target.files[0]));
+$("galeria").addEventListener("change", (e) => enviar(e.target.files[0]));
+
+// --- onde tem soro ------------------------------------------------------------------
+let ultimaBusca = null, localidades = {};
+const km = (a, b) => {  // distância em linha reta, só para ordenar
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+
+async function buscar(busca) {
+  ultimaBusca = busca;
+  const caixa = $("destinos");
+  caixa.innerHTML = '<p class="estado">Procurando unidades com soro...</p>';
+  const q = new URLSearchParams(busca.gps ? {lat: busca.lat, lon: busca.lon} : {local: busca.local});
+  if (agravo) q.set("agravo", agravo);
+  try {
+    const r = await fetch("/api/onde-tem-soro?" + q);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "A busca falhou");
+    if (!d.destinos.length) { caixa.innerHTML = '<p class="estado erro">Nenhuma unidade com soro encontrada. Ligue 192.</p>'; return; }
+    const origem = busca.gps ? {lat: busca.lat, lon: busca.lon} : localidades[busca.local] || d.destinos[0];
+    const lista = [...d.destinos].sort((a, b) => km(origem, a) - km(origem, b));
+    const de = origem && origem.lat != null ? `&origin=${origem.lat},${origem.lon}` : "";
+    caixa.innerHTML = `<ol class="lugares">${lista.map((x) => {
+      const est = x.estabelecimento || {};
+      const tel = est.telefone ? `<a class="pilula" href="tel:${esc(est.telefone.replace(/\D/g, ""))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>Ligar</a>` : "";
+      return `<li class="lugar">
+        <strong>${esc(est.nome || x.nome)}</strong>
+        <span class="cidade">${esc(x.nome)}</span>
+        <span class="links"><a class="pilula mapa" href="https://www.google.com/maps/dir/?api=1${de}&destination=${x.lat},${x.lon}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 22 2l-9 19-2-8z"/></svg>Ver caminho no mapa</a>${tel}</span>
+      </li>`;
+    }).join("")}</ol>`;
+  } catch (e) {
+    caixa.innerHTML = `<p class="estado erro">${esc(e.message)}</p>`;
+  }
+}
+
+$("localizar").addEventListener("click", () => {
+  if (!navigator.geolocation) { $("destinos").innerHTML = '<p class="estado erro">Este aparelho não informa a localização. Escolha a localidade na lista.</p>'; return; }
+  $("localizar").disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    (p) => { $("localizar").disabled = false; buscar({gps: true, lat: p.coords.latitude, lon: p.coords.longitude}); },
+    () => { $("localizar").disabled = false; $("destinos").innerHTML = '<p class="estado erro">Sem acesso à localização. Escolha a localidade na lista.</p>'; },
+    {enableHighAccuracy: true, timeout: 10000});
+});
+$("localidade").addEventListener("change", (e) => { if (e.target.value) buscar({local: e.target.value}); });
+
+fetch("/api/localidades").then((r) => r.ok ? r.json() : null).then((d) => {
+  if (!d) return;
+  for (const l of [...d.localidades].sort((a, b) => a.nome.localeCompare(b.nome))) {
+    localidades[l.id] = l;
+    $("localidade").insertAdjacentHTML("beforeend", `<option value="${esc(l.id)}">${esc(l.nome)}</option>`);
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>
