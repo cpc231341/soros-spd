@@ -60,6 +60,8 @@ com `python -m soro no tabatinga` e consulte `/api/sincronizacao` para acompanha
 
 ## Garantias da sincronização
 
+Resumo abaixo; o detalhe de cada parte está em [docs/garantias-da-sincronizacao.md](docs/garantias-da-sincronizacao.md).
+
 - **Ordem das mudanças de conta e reservas**: usa um relógio de Lamport (`lc`), não a hora da
   máquina. Quem viu uma mudança sempre ordena depois dela, mesmo com relógio atrasado. Em empate
   (mudanças concorrentes) a desativação de conta vence; o sistema ordena, mas não detecta
