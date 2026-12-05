@@ -1,4 +1,4 @@
-"""Avaliação: as quatro perguntas do slide, medidas com processos reais.
+"""Avaliação: as perguntas do slide, medidas com processos reais.
 
 Sobe a rede inteira numa pasta temporária (um processo por nó, comunicando por
 HTTP), derruba nós de propósito e mede:
@@ -8,7 +8,10 @@ HTTP), derruba nós de propósito e mede:
    todos terem o mesmo conjunto de eventos (mesmo resumo)?
 3. Nada se perde: todo caso enviado aparece em todos os nós uma vez só, mesmo
    quando o cliente reenvia o mesmo caso?
-4. Velocidade: quanto o cálculo de postos críticos ganha com mais processos?
+4. Conservação: depois de entradas, remessas (uma recebida com falta), casos com
+   soro e perdas, parte delas com o polo fora do ar, todos os nós fecham a conta
+   estoque + em trânsito + divergências = entradas - dispensas - perdas?
+5. Velocidade: quanto o cálculo de postos críticos ganha com mais processos?
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import time
 import urllib.error
 import uuid
 from argparse import Namespace
+from datetime import date, timedelta
 from pathlib import Path
 
 from .__main__ import carregar_rede, esperar_no, garantir_segredo, iniciar_processo
@@ -55,6 +59,65 @@ def _esperar_convergencia(rede, vivos, tempo_limite=60.0) -> float | None:
             return time.time() - inicio
         time.sleep(0.05)
     return None
+
+
+def _esperar_remessa(cliente: Cliente, rid: str, tempo_limite: float = 30.0) -> None:
+    """Espera a remessa chegar ao destino pela sincronização."""
+    fim = time.time() + tempo_limite
+    while time.time() < fim:
+        if any(r["id"] == rid for r in cliente.obter("/api/remessas")["chegando"]):
+            return
+        time.sleep(0.05)
+    raise TimeoutError(f"remessa {rid} não chegou ao destino")
+
+
+def _cenario_conservacao(rede, cli, procs, cfg, polo, postos) -> dict:
+    validade = (date.today() + timedelta(days=365)).isoformat()
+    marca = uuid.uuid4().hex[:6].upper()
+    a, b, c = postos[0], postos[1], postos[-1]
+
+    # Entradas de fora da rede no polo e num posto.
+    cli[polo.id].postar("/api/entradas", {"soro": "SAB", "lote": f"SAB-{marca}-P", "validade": validade, "qtd": 90})
+    cli[polo.id].postar("/api/entradas", {"soro": "SAEsc", "lote": f"ESC-{marca}-P", "validade": validade, "qtd": 20})
+    cli[a.id].postar("/api/entradas", {"soro": "SAB", "lote": f"SAB-{marca}-A", "validade": validade, "qtd": 12})
+
+    # Remessas do polo: uma recebida inteira, uma com falta e uma que fica a caminho.
+    inteira = cli[polo.id].postar("/api/remessas", {"destino": a.id, "soro": "SAB", "qtd": 20})
+    com_falta = cli[polo.id].postar("/api/remessas", {"destino": b.id, "soro": "SAB", "qtd": 15})
+    a_caminho = cli[polo.id].postar("/api/remessas", {"destino": c.id, "soro": "SAEsc", "qtd": 6})
+    _esperar_remessa(cli[a.id], inteira["id"])
+    _esperar_remessa(cli[b.id], com_falta["id"])
+    cli[a.id].postar(f"/api/remessas/{inteira['id']}/receber", {})
+    cli[b.id].postar(f"/api/remessas/{com_falta['id']}/receber", {"qtd": 12})  # chegaram 3 a menos
+
+    # Polo fora do ar: os postos continuam aplicando soro e registrando perdas.
+    procs[polo.id].terminate()
+    procs[polo.id].wait()
+    for _ in range(3):
+        cli[a.id].postar("/api/casos", {"id": uuid.uuid4().hex, "agravo": "botropico",
+                                        "gravidade": "moderado", "ampolas": 4})
+    cli[b.id].postar("/api/casos", {"id": uuid.uuid4().hex, "agravo": "botropico",
+                                    "gravidade": "leve", "ampolas": 2})
+    cli[a.id].postar("/api/perdas", {"lote": f"SAB-{marca}-P", "qtd": 1, "motivo": "ampola quebrada"})
+    procs[polo.id] = iniciar_processo(polo.id, cfg)
+    esperar_no(polo.url)
+    cli[polo.id].entrar(operador(polo), SENHA_EXEMPLO)
+    cli[polo.id].postar("/api/perdas", {"lote": f"ESC-{marca}-P", "qtd": 2, "motivo": "vencimento"})
+
+    t = _esperar_convergencia(rede, list(rede.unidades))
+    por_no = {u.id: obter(u.url + "/api/invariante") for u in rede.unidades.values()}
+    ok = t is not None and all(r["ok"] for r in por_no.values())
+    iguais = len({json.dumps(r["por_soro"], sort_keys=True) for r in por_no.values()}) == 1
+    for soro, conta in next(iter(por_no.values()))["por_soro"].items():
+        print(f"    {soro:>5}: estoque {conta['estoque']} + trânsito {conta['em_transito']}"
+              f" + divergências {conta['divergencias']} = {conta['rede']};"
+              f" entradas {conta['entradas']} - dispensas {conta['dispensas']} - perdas {conta['perdas']}"
+              f" = {conta['registros']}")
+    falhas = {uid: r["violacoes"] for uid, r in por_no.items() if r["violacoes"]}
+    print(f"    {'a conta fecha em todos os nós, com os mesmos números' if ok and iguais else 'FALHOU'}"
+          + (f": {falhas}" if falhas else ""))
+    return {"convergencia_s": t, "ok": ok, "mesmos_numeros_em_todos": iguais,
+            "por_soro": next(iter(por_no.values()))["por_soro"], "violacoes": falhas}
 
 
 def avaliar(args) -> None:
@@ -120,6 +183,10 @@ def avaliar(args) -> None:
               f" -> {'nenhum perdido ou duplicado' if ok else 'DIFERENÇA'}")
         resultados["nada_se_perde"] = {"enviados_distintos": enviados, "reenvios": len(ids),
                                        "casos_por_no": casos_por_no, "ok": ok}
+
+        # 4. Conservação ---------------------------------------------------------
+        print("\n[4] Movimentando soro, com o polo fora do ar no meio, e conferindo a conservação...")
+        resultados["conservacao"] = _cenario_conservacao(rede, cli, procs, cfg, polo, postos)
     finally:
         for p in procs.values():
             if p.poll() is None:
@@ -127,8 +194,8 @@ def avaliar(args) -> None:
         for p in procs.values():
             p.wait(timeout=10)
 
-    # 4. Velocidade ---------------------------------------------------------------
-    print(f"\n[4] Postos críticos em paralelo (mapa sintético {args.lado}x{args.lado}, {os.cpu_count()} núcleos)...")
+    # 5. Velocidade ---------------------------------------------------------------
+    print(f"\n[5] Postos críticos em paralelo (mapa sintético {args.lado}x{args.lado}, {os.cpu_count()} núcleos)...")
     linhas = medir_speedup(args.lado, 200)
     for l in linhas:
         print(f"    {l['processos']:>2} processos: {l['segundos']:>6.2f} s  speedup {l['speedup']:.2f}")
