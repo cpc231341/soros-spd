@@ -136,11 +136,11 @@ onMounted(carregarAcesso)
 </script>
 
 <template>
-  <main class="grid min-h-screen bg-canvas lg:grid-cols-2">
+  <main class="grid min-h-dvh bg-canvas lg:grid-cols-2">
     <section
       aria-labelledby="titulo-apresentacao"
       class="relative flex flex-col overflow-hidden
-             bg-forest px-8 py-10 text-white sm:px-12 lg:p-16"
+             bg-forest px-8 py-6 text-white sm:px-12 lg:px-12 lg:py-8"
     >
       <div
         aria-hidden="true"
@@ -171,7 +171,7 @@ onMounted(carregarAcesso)
         </div>
       </div>
 
-      <div class="relative my-12 max-w-lg lg:my-auto lg:py-24">
+      <div class="relative my-6 max-w-lg lg:my-auto">
         <h1
           id="titulo-apresentacao"
           class="text-4xl leading-tight font-semibold
@@ -194,7 +194,7 @@ onMounted(carregarAcesso)
 
     <section
       aria-labelledby="titulo-login"
-      class="flex items-center justify-center px-6 py-12 sm:px-12"
+      class="flex items-center justify-center px-6 sm:px-12 lg:py-8"
     >
       <div class="w-full max-w-md">
         <p class="text-sm font-medium text-river">Acesso da equipe</p>

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 
 import BaseBadge from '../components/BaseBadge.vue'
 import BasePanel from '../components/BasePanel.vue'
+import BaseDropdown from '../components/BaseDropdown.vue'
 import { useAutenticacao } from '../hooks/useAuthentication'
 import { useEquipe } from '../hooks/useEquipe'
 import type { TipoUsuario } from '../../domains/auth/types'
@@ -67,6 +68,20 @@ const unidadesPermitidas = computed(() => {
     .map(([id, unidade]) => ({ id, nome: unidade.nome }))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
 })
+
+const opcoesPerfil = computed(() =>
+  perfisPermitidos.value.map((tipo) => ({
+    valor: tipo,
+    rotulo: sessao.value?.tipos[tipo]?.nome ?? tipo,
+  })),
+)
+
+const opcoesUnidade = computed(() =>
+  unidadesPermitidas.value.map((unidade) => ({
+    valor: unidade.id,
+    rotulo: unidade.nome,
+  })),
+)
 
 function normalizar(texto: string) {
   return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -194,6 +209,7 @@ onMounted(() => {
 
       <BasePanel
         v-if="formularioAberto"
+        class="overflow-visible"
         titulo="Cadastrar conta"
         descricao="A pessoa deve entrar pelo nó da unidade selecionada."
       >
@@ -227,37 +243,22 @@ onMounted(() => {
               />
             </label>
 
-            <label>
-              <span class="field-label">Perfil</span>
-              <select
-                v-model="formulario.tipo"
-                class="field"
-                required
-                @change="formulario.unidade = ''"
-              >
-                <option value="" disabled>Selecione o perfil</option>
-                <option v-for="tipo in perfisPermitidos" :key="tipo" :value="tipo">
-                  {{ sessao?.tipos[tipo]?.nome ?? tipo }}
-                </option>
-              </select>
-            </label>
+            <BaseDropdown
+              v-model="formulario.tipo"
+              rotulo="Perfil"
+              placeholder="Selecione o perfil"
+              :opcoes="opcoesPerfil"
+              :disabled="salvando || carregando"
+              @update:model-value="formulario.unidade = ''"
+            />
 
-            <label>
-              <span class="field-label">Unidade</span>
-              <select
-                v-model="formulario.unidade"
-                class="field"
-                :disabled="!unidadesPermitidas.length"
-                required
-              >
-                <option value="" disabled>
-                  {{ formulario.tipo ? 'Selecione a unidade' : 'Selecione o perfil primeiro' }}
-                </option>
-                <option v-for="unidade in unidadesPermitidas" :key="unidade.id" :value="unidade.id">
-                  {{ unidade.nome }}
-                </option>
-              </select>
-            </label>
+            <BaseDropdown
+              v-model="formulario.unidade"
+              rotulo="Unidade"
+              :placeholder="formulario.tipo ? 'Selecione a unidade' : 'Selecione o perfil primeiro'"
+              :opcoes="opcoesUnidade"
+              :disabled="salvando || carregando || !opcoesUnidade.length"
+            />
 
             <label>
               <span class="field-label">Senha inicial</span>

@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
 import { useAutenticacao } from '../hooks/useAuthentication'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 const route = useRoute()
+const expandida = defineModel<boolean>('expandida', { required: true })
+const menuMovelAberto = ref(false)
+const botaoMenuMovel = ref<HTMLButtonElement | null>(null)
+
+function fecharMenuMovel() {
+  if (!menuMovelAberto.value) return
+
+  menuMovelAberto.value = false
+  botaoMenuMovel.value?.focus()
+}
 
 const itens = [
   {
@@ -60,54 +70,98 @@ const itensVisiveis = computed(() =>
 
 <template>
   <aside
-    class="sidebar border-b border-white/10 bg-forest p-5 text-white
-           lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-64
-           lg:flex-col lg:overflow-y-auto lg:border-r
-           lg:border-b-0 lg:p-6"
+    class="sidebar border-b border-white/10 bg-forest p-4 text-white
+           lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-[var(--sidebar-largura)]
+           lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-r lg:border-b-0"
+    @keydown.esc="fecharMenuMovel"
   >
-    <RouterLink
-      :to="rotaInicial"
-      class="flex items-center gap-3 rounded-lg"
-      aria-label="AMpolo — visão geral"
+    <div
+      class="flex shrink-0 items-center justify-between gap-3 lg:min-h-25"
+      :class="expandida ? 'lg:items-start' : 'lg:flex-col lg:justify-start'"
     >
-      <span
-        aria-hidden="true"
-        class="flex size-11 shrink-0 items-end justify-center
-               gap-1 rounded-xl border border-white/15 bg-white/10 p-3"
+      <RouterLink
+        :to="rotaInicial"
+        class="flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-white"
+        aria-label="AMpolo — visão geral"
+        @click="fecharMenuMovel"
       >
-        <span class="h-3 w-1 rounded-full bg-white"></span>
-        <span class="h-5 w-1 rounded-full bg-white"></span>
-        <span class="h-4 w-1 rounded-full bg-white"></span>
-      </span>
-
-      <span>
-        <span class="block text-xl font-bold tracking-tight text-white">
-          AMpolo
+        <span
+          aria-hidden="true"
+          class="flex size-11 shrink-0 items-end justify-center
+                 gap-1 rounded-xl border border-white/15 bg-white/10 p-3"
+        >
+          <span class="h-3 w-1 rounded-full bg-white"></span>
+          <span class="h-5 w-1 rounded-full bg-white"></span>
+          <span class="h-4 w-1 rounded-full bg-white"></span>
         </span>
 
-        <span class="mt-0.5 block text-xs text-emerald-100">
-          Rede de distribuição
+        <span class="min-w-0 overflow-hidden whitespace-nowrap" :class="{ 'lg:hidden': !expandida }">
+          <span class="block text-xl font-bold tracking-tight text-white">AMpolo</span>
+          <span class="mt-0.5 block text-xs text-emerald-100">
+            Rede de distribuição
+          </span>
         </span>
-      </span>
-    </RouterLink>
+      </RouterLink>
 
-    <nav aria-label="Navegação principal" class="mt-7 lg:mt-11">
-      <p class="mb-3 px-3 text-xs font-medium text-emerald-100">
-        Área da equipe
-      </p>
+      <button
+        ref="botaoMenuMovel"
+        type="button"
+        class="min-h-11 shrink-0 rounded-lg px-3 text-sm font-medium hover:bg-white/10
+               focus-visible:outline-white lg:hidden"
+        :aria-expanded="menuMovelAberto"
+        aria-controls="navegacao-equipe"
+        @click="menuMovelAberto = !menuMovelAberto"
+      >
+        {{ menuMovelAberto ? 'Fechar menu' : 'Menu' }}
+      </button>
 
-      <div class="flex gap-2 overflow-x-auto py-1 lg:flex-col">
+      <button
+        type="button"
+        class="hidden size-11 shrink-0 items-center justify-center rounded-lg
+               text-emerald-50 hover:bg-white/10 focus-visible:outline-white lg:flex"
+        :aria-label="expandida ? 'Recolher barra lateral' : 'Expandir barra lateral'"
+        :title="expandida ? 'Recolher barra lateral' : 'Expandir barra lateral'"
+        :aria-expanded="expandida"
+        aria-controls="navegacao-equipe"
+        @click="expandida = !expandida"
+      >
+        <svg
+          aria-hidden="true"
+          class="size-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M9 4v16" />
+          <path :d="expandida ? 'm16 9-3 3 3 3' : 'm13 9 3 3-3 3'" />
+        </svg>
+      </button>
+    </div>
+
+    <nav
+      id="navegacao-equipe"
+      aria-label="Navegação principal"
+      class="mt-4 lg:block"
+      :class="menuMovelAberto ? 'block' : 'hidden'"
+    >
+      <div class="flex flex-col gap-2 py-1">
         <RouterLink
           v-for="item in itensVisiveis"
           :key="item.rota"
           :to="item.rota"
-          class="nav-item flex min-h-12 shrink-0 items-center
-                 gap-3 rounded-lg px-3 py-3 text-sm font-medium"
-          :class="
+          class="nav-item flex h-12 min-w-0 items-center gap-3 rounded-lg px-3 text-sm font-medium"
+          :class="[
             route.path === item.rota
-              ? 'bg-mist text-forest hover:bg-white'
-              : 'text-emerald-50 hover:bg-white/10 hover:text-white'
-          "
+              ? 'bg-mist text-forest hover:bg-white focus-visible:outline-forest'
+              : 'text-emerald-50 hover:bg-white/10 hover:text-white focus-visible:outline-white',
+          ]"
+          :aria-label="item.nome"
+          :title="!expandida ? item.nome : undefined"
+          @click="fecharMenuMovel"
         >
           <svg
             aria-hidden="true"
@@ -157,19 +211,25 @@ const itensVisiveis = computed(() =>
             </g>
           </svg>
 
-          {{ item.nome }}
+          <span
+            class="sidebar-rotulo min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+            :class="{ 'lg:opacity-0': !expandida }"
+          >
+            {{ item.nome }}
+          </span>
 
           <span
             v-if="route.path === item.rota"
             aria-hidden="true"
-            class="ml-auto size-1.5 rounded-full bg-river"
+            class="ml-auto size-1.5 shrink-0 rounded-full bg-river"
+            :class="{ 'lg:hidden': !expandida }"
           ></span>
         </RouterLink>
       </div>
     </nav>
 
-    <div class="mt-auto hidden pt-8 lg:block">
-      <div class="border-t border-white/15 pt-5">
+    <div class="mt-auto hidden overflow-hidden pt-8" :class="{ 'lg:block': expandida }">
+      <div class="w-64 border-t border-white/15 pt-5">
         <p class="text-sm font-semibold text-white">
           Logística de soros
         </p>

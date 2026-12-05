@@ -605,8 +605,7 @@ class No:
         if not conta["ativo"]:
             raise ErroNegocio("Esta conta foi desativada")
         if conta["unidade"] != self.u.id:
-            raise ErroNegocio(f"Esta conta é de {self.rede.unidade(conta['unidade']).nome}. "
-                              "Entre pelo endereço dessa unidade.")
+            raise ErroNegocio("Login ou senha incorretos")
         return conta
 
     # --- estado do nó ---------------------------------------------------------

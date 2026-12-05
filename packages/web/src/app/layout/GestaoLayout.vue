@@ -1,19 +1,25 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 
 import AppHeader from '../components/AppHeader.vue'
 import AppSidebar from '../components/AppSidebar.vue'
+
+const sidebarExpandida = ref(true)
 </script>
 
 <template>
-  <div class="min-h-screen bg-canvas text-ink">
+  <div
+    class="min-h-screen bg-canvas text-ink"
+    :style="{ '--sidebar-largura': sidebarExpandida ? '18rem' : '5rem' }"
+  >
     <a href="#conteudo" class="skip-link">
       Pular para o conteúdo
     </a>
 
-    <AppSidebar />
+    <AppSidebar v-model:expandida="sidebarExpandida" />
 
-    <div class="lg:ml-64">
+    <div class="conteudo-com-sidebar lg:ml-[var(--sidebar-largura)]">
       <AppHeader />
 
       <main
