@@ -22,7 +22,7 @@ import uuid
 from argparse import Namespace
 from pathlib import Path
 
-from .__main__ import carregar_rede, esperar_no, iniciar_processo
+from .__main__ import carregar_rede, esperar_no, garantir_segredo, iniciar_processo
 from .cliente import Cliente, ErroApi
 from .exemplo import SENHA_EXEMPLO, criar_contas, obter, operador
 from .rotas import medir_speedup
@@ -58,6 +58,7 @@ def _esperar_convergencia(rede, vivos, tempo_limite=60.0) -> float | None:
 
 
 def avaliar(args) -> None:
+    garantir_segredo()
     pasta = tempfile.mkdtemp(prefix="soro-avaliacao-")
     base = args.porta_base or 18000
     cfg = Namespace(config=args.config, dados=pasta, porta_base=base, intervalo=0.5)

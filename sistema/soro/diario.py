@@ -18,6 +18,11 @@ Por que isso converge sem conflito:
 
 O relógio de parede (``quando``) é guardado só para exibição e estatística;
 nenhuma regra de junção depende dele.
+
+Vetor de versões, total e resumo ficam em memória e são atualizados a cada
+evento gravado (O(1) por evento). O resumo é uma cadeia de hashes por origem:
+como cada origem tem um prefixo contínuo e só cresce, o hash de cada uma é
+``H(hash anterior + evento)``, e o resumo do nó combina o último elo de cada origem.
 """
 from __future__ import annotations
 
@@ -27,6 +32,8 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+
+FUTURO_TOLERADO_S = 5.0
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
@@ -50,8 +57,9 @@ CREATE TABLE IF NOT EXISTS contato (
 class Diario:
     """Diário de um nó. Seguro para uso por várias threads."""
 
-    def __init__(self, caminho: str | Path, origem: str):
+    def __init__(self, caminho: str | Path, origem: str, relogio=time.time):
         self.origem = origem
+        self._relogio = relogio  # hora da rede (ver relogio.py); padrão: relógio da máquina
         self._trava = threading.RLock()
         Path(caminho).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(caminho), check_same_thread=False, isolation_level=None)
@@ -59,22 +67,39 @@ class Diario:
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(ESQUEMA)
         self.versao = 0  # muda a cada evento novo; serve para invalidar caches
+        self._vetor: dict[str, int] = {}
+        self._cadeia: dict[str, bytes] = {}
+        self._total = 0
+        self._carregar()
+
+    def _carregar(self) -> None:
+        """Lê o banco uma vez, ao abrir, para montar vetor, total e cadeias de hash."""
+        for o, s, t, c, d, q in self._db.execute(
+                "SELECT origem, seq, tipo, chave, dados, quando FROM eventos ORDER BY origem, seq"):
+            self._cadeia[o] = _elo(self._cadeia.get(o, b""), o, s, t, c, d, q)
+            self._vetor[o] = s
+            self._total += 1
 
     # --- escrita local ------------------------------------------------------
     def acrescentar(self, tipo: str, chave: str, dados: dict, quando: float | None = None) -> dict:
         """Cria um evento desta unidade. A gravação é confirmada no disco antes de retornar."""
-        quando = time.time() if quando is None else quando
+        quando = self._relogio() if quando is None else quando
         with self._trava:
             seq = self._ultimo_seq(self.origem) + 1
+            texto = _json(dados)
             self._db.execute("INSERT INTO eventos VALUES (?,?,?,?,?,?)",
-                             (self.origem, seq, tipo, chave, _json(dados), quando))
+                             (self.origem, seq, tipo, chave, texto, quando))
+            self._cadeia[self.origem] = _elo(self._cadeia.get(self.origem, b""),
+                                             self.origem, seq, tipo, chave, texto, quando)
+            self._vetor[self.origem] = seq
+            self._total += 1
             self.versao += 1
         return {"origem": self.origem, "seq": seq, "tipo": tipo, "chave": chave, "dados": dados, "quando": quando}
 
     # --- sincronização ------------------------------------------------------
     def vetor(self) -> dict[str, int]:
         with self._trava:
-            return {o: s for o, s in self._db.execute("SELECT origem, MAX(seq) FROM eventos GROUP BY origem")}
+            return dict(self._vetor)
 
     def desde(self, vetor_outro: dict[str, int], limite: int = 5000) -> list[dict]:
         """Eventos que o dono de ``vetor_outro`` ainda não tem, em ordem de seq por origem."""
@@ -102,20 +127,29 @@ class Diario:
             self._db.execute("BEGIN")
             try:
                 proximo: dict[str, int] = {}
+                cadeia: dict[str, bytes] = {}
                 for ev in sorted(eventos, key=lambda e: (e["origem"], int(e["seq"]))):
                     o, s = ev["origem"], int(ev["seq"])
                     if o not in proximo:
                         proximo[o] = self._ultimo_seq(o) + 1
+                        cadeia[o] = self._cadeia.get(o, b"")
                     if s != proximo[o]:
                         continue
+                    texto, quando = _json(ev["dados"]), float(ev["quando"])
                     self._db.execute("INSERT INTO eventos VALUES (?,?,?,?,?,?)",
-                                     (o, s, ev["tipo"], ev["chave"], _json(ev["dados"]), float(ev["quando"])))
+                                     (o, s, ev["tipo"], ev["chave"], texto, quando))
+                    cadeia[o] = _elo(cadeia[o], o, s, ev["tipo"], ev["chave"], texto, quando)
                     proximo[o] = s + 1
                     novos.append(ev)
                 self._db.execute("COMMIT")
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
+            # Só depois do COMMIT: se a transação falhar, a memória continua igual ao banco.
+            for o, c in cadeia.items():
+                if proximo[o] - 1 > self._vetor.get(o, 0):
+                    self._vetor[o], self._cadeia[o] = proximo[o] - 1, c
+            self._total += len(novos)
             if novos:
                 self.versao += 1
         return novos
@@ -137,28 +171,37 @@ class Diario:
 
     def total(self) -> int:
         with self._trava:
-            return self._db.execute("SELECT COUNT(*) FROM eventos").fetchone()[0]
+            return self._total
 
     def resumo(self) -> str:
-        """Hash do conjunto de eventos. Nós com os mesmos eventos têm o mesmo resumo."""
+        """Hash do conjunto de eventos. Nós com os mesmos eventos têm o mesmo resumo.
+
+        Custo proporcional ao número de origens, não ao de eventos.
+        """
         h = hashlib.sha256()
         with self._trava:
-            for o, s, t, c, d, q in self._db.execute(
-                    "SELECT origem, seq, tipo, chave, dados, quando FROM eventos ORDER BY origem, seq"):
-                h.update(f"{o}\x1f{s}\x1f{t}\x1f{c}\x1f{d}\x1f{q!r}\x1e".encode())
+            for o in sorted(self._cadeia):
+                h.update(f"{o}\x1f{self._vetor[o]}\x1f".encode())
+                h.update(self._cadeia[o])
         return h.hexdigest()[:16]
 
     # --- último contato (idade da informação) --------------------------------
     def marcar_contato(self, unidade: str, quando: float | None = None) -> None:
-        self.juntar_contatos({unidade: time.time() if quando is None else quando})
+        self.juntar_contatos({unidade: self._relogio() if quando is None else quando})
 
     def juntar_contatos(self, contatos: dict[str, float]) -> None:
-        """Registrador de máximo: para cada unidade fica o instante mais recente conhecido."""
+        """Registrador de máximo: para cada unidade fica o instante mais recente conhecido.
+
+        Instantes no futuro (de um relógio adiantado ainda não corrigido) são
+        reduzidos à hora atual: sem isso, o registro de máximo faria uma unidade
+        parecer viva por horas depois de cair.
+        """
+        teto = self._relogio() + FUTURO_TOLERADO_S
         with self._trava:
             for unidade, quando in contatos.items():
                 self._db.execute(
                     "INSERT INTO contato VALUES (?,?) ON CONFLICT(unidade) "
-                    "DO UPDATE SET quando=MAX(quando, excluded.quando)", (unidade, float(quando)))
+                    "DO UPDATE SET quando=MAX(quando, excluded.quando)", (unidade, min(float(quando), teto)))
 
     def contatos(self) -> dict[str, float]:
         with self._trava:
@@ -169,8 +212,12 @@ class Diario:
             self._db.close()
 
     def _ultimo_seq(self, origem: str) -> int:
-        linha = self._db.execute("SELECT MAX(seq) FROM eventos WHERE origem=?", (origem,)).fetchone()
-        return linha[0] or 0
+        return self._vetor.get(origem, 0)
+
+
+def _elo(anterior: bytes, o, s, t, c, d, q) -> bytes:
+    """Próximo elo da cadeia de hashes de uma origem."""
+    return hashlib.sha256(anterior + f"{o}\x1f{s}\x1f{t}\x1f{c}\x1f{d}\x1f{float(q)!r}\x1e".encode()).digest()
 
 
 def _json(obj) -> str:

@@ -16,9 +16,22 @@ Tipos de evento e o que guardam (campo ``dados``):
 ``alerta``  surto detectado: id, regiao, dia, observado, media, limiar, por
 ``usuario`` conta de uma pessoa da equipe: login, nome, tipo, unidade, sal, hash, iter,
             criado_por, data (ver ``usuarios.py``)
-``usuario_alt`` mudança numa conta: id, login, em (hora), e ``ativo`` e/ou sal, hash, iter
+``usuario_alt`` mudança numa conta: id, login, em (hora, só para exibição), lc (relógio de
+            Lamport), origem, e ``ativo`` e/ou sal, hash, iter
+``reserva`` reserva de ampolas num destino para um paciente encaminhado: id, origem, destino, soro,
+            qtd, caso, lc, criada_em, expira_em
+``reserva_fim`` reserva liberada antes de vencer: id, unidade, em
 
 Os registros feitos por alguém da equipe levam ``por`` com o login de quem fez.
+
+Ordem das mudanças: o relógio de parede de cada máquina não serve para ordenar
+eventos de nós diferentes (os relógios não batem). O que precisa de ordem entre
+nós (mudanças de conta, reservas) leva um contador de Lamport ``lc``: ao criar,
+o nó usa 1 + o maior ``lc`` que conhece, de modo que quem viu um evento sempre
+ordena depois dele; empates (eventos concorrentes) se resolvem pelo id da unidade,
+e, nas contas, a desativação vence. O sistema ordena de forma determinística; não
+detecta concorrência. Detalhes em ``docs/relogio-de-lamport.md``. Datas e prazos
+usam a hora da rede (``relogio.py``), não a hora da máquina.
 
 Só a própria unidade grava movimentos do seu estoque (o envio é gravado por
 quem envia, o recebimento por quem recebe). Com um único escritor por estoque e
@@ -28,7 +41,6 @@ usando o sistema ao mesmo tempo no posto.
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -40,7 +52,44 @@ from .config import Rede
 from .usuarios import (LOGIN_VALIDO, SENHA_MINIMA, TIPOS, cifrar, confere, pode_cadastrar,
                        unidades_geridas)
 from .diario import Diario
+from .relogio import Relogio
 from .rotas import INF, Mapa, destinos_com_soro, postos_criticos
+
+# Cada tipo de evento "único" (um por chave) e a coleção da visão onde ele fica.
+COLECOES = {"caso": "casos", "remessa": "remessas", "receb": "recebimentos", "pedido": "pedidos",
+            "alerta": "alertas", "usuario": "_usuario", "usuario_alt": "_usuario_alt",
+            "reserva": "reservas", "reserva_fim": "reservas_fim"}
+
+
+LC_MAXIMO = 10 ** 12   # acima disso o lc é tratado como inválido (ver ``lc_de``)
+
+
+def lc_de(dados: dict) -> int:
+    """Valor do relógio de Lamport de um evento; 0 se ausente (evento antigo) ou inválido.
+
+    Inválido: não é inteiro, é booleano, é negativo ou passa de ``LC_MAXIMO``. A regra não
+    depende do estado do nó, para que todos decidam igual: um ``lc`` absurdo (nó com defeito)
+    não empurra o contador da rede nem faz o evento vencer todos os outros.
+    """
+    lc = dados.get("lc")
+    if isinstance(lc, int) and not isinstance(lc, bool) and 0 <= lc <= LC_MAXIMO:
+        return lc
+    return 0
+
+
+def chave_lamport(dados: dict) -> tuple:
+    """Chave da ordem total de eventos com ``lc``: (lc, unidade, id). Única definição da regra."""
+    return (lc_de(dados), str(dados.get("origem", "")), str(dados.get("id", "")))
+
+
+def ordem_alteracao(alt: dict) -> tuple:
+    """Ordem das mudanças de conta: a última da lista vence.
+
+    É a ordem de Lamport; num empate (mudanças concorrentes) a desativação fica por último,
+    para a decisão de bloquear uma conta nunca ser desfeita por acaso do nome da unidade.
+    """
+    lc, origem, ident = chave_lamport(alt)
+    return (lc, alt.get("ativo") is False, origem, ident)
 
 
 class ErroNegocio(Exception):
@@ -51,48 +100,87 @@ class No:
     def __init__(self, rede: Rede, uid: str, pasta_dados: str | Path, hoje=None):
         self.rede = rede
         self.u = rede.unidade(uid)
-        self.diario = Diario(Path(pasta_dados) / f"{uid}.db", uid)
+        self.relogio = Relogio(referencia=self.u.nivel == "estado")
+        self.diario = Diario(Path(pasta_dados) / f"{uid}.db", uid, relogio=self.relogio.agora)
         self.mapa = Mapa(rede.localidades, rede.trechos)
         self._trava = threading.RLock()
+        self._hoje = hoje  # só para testes; sem isso, vale a hora da rede
+        # Visão: estado calculado dos eventos, atualizada só com os eventos novos.
+        self._trava_visao = threading.Lock()
         self._cache_versao = -1
-        self._cache = None
-        self._hoje = hoje or date.today
-        self.vizinho_suspeito: Callable[[str], bool] = lambda _uid: False
+        self._aplicado: dict[str, int] = {}                 # até que seq de cada origem a visão já leu
+        self._vencedor: dict[tuple[str, str], tuple[str, int]] = {}
+        self._lc_max = 0
+        self._v: dict = {"lotes": {}, "dispensas": [], "usuarios": {}, "reservas_usadas": set(),
+                         **{c: {} for c in COLECOES.values()}}
+        self.vizinho_suspeito: Callable[[str], bool] = lambda _uid: False   # o servidor troca pelo do sincronizador
 
     # --- utilidades ---------------------------------------------------------
     def hoje(self) -> date:
-        return self._hoje()
+        return self._hoje() if self._hoje else date.fromtimestamp(self.relogio.agora())
 
     def _visao(self) -> dict:
-        """Estado atual calculado a partir dos eventos (refeito só quando chega evento novo)."""
-        if self._cache_versao == self.diario.versao and self._cache is not None:
-            return self._cache
-        versao = self.diario.versao
-        lotes: dict[tuple[str, str], dict] = {}
-        dispensas: list[tuple[str, str, date, int]] = []
-        unicos: dict[str, dict[str, dict]] = defaultdict(dict)
-        for ev in self.diario.eventos():
-            d, tipo = ev["dados"], ev["tipo"]
+        """Estado atual (estoque, casos, remessas, contas...), refeito só com os eventos novos.
+
+        Cada evento é lido uma vez. O resultado não depende da ordem de chegada:
+        saldos são somas, e quando o mesmo id existe em dois nós (ex.: alerta do polo
+        e da secretaria) fica o de menor (origem, seq). Os leitores copiam as coleções
+        antes de percorrê-las (``tuple(d.values())``), porque outra thread pode estar
+        incluindo eventos.
+        """
+        if self._cache_versao == self.diario.versao:
+            return self._v
+        with self._trava_visao:
+            versao = self.diario.versao
+            if self._cache_versao != versao:
+                novos = self.diario.desde(self._aplicado, limite=2 ** 31 - 1)
+                if novos:
+                    self._aplicar(novos)
+                self._cache_versao = versao
+        return self._v
+
+    def _aplicar(self, eventos: list[dict]) -> None:
+        v = self._v
+        contas_mudaram = False
+        for ev in eventos:
+            o, s, d, tipo = ev["origem"], ev["seq"], ev["dados"], ev["tipo"]
+            self._aplicado[o] = s
+            if lc_de(d) > self._lc_max:
+                self._lc_max = lc_de(d)
             if tipo == "mov":
                 k = (d["unidade"], d["lote"])
-                lote = lotes.setdefault(k, {"unidade": d["unidade"], "lote": d["lote"], "soro": d["soro"],
-                                            "validade": d["validade"], "qtd": 0})
+                lote = v["lotes"].setdefault(k, {"unidade": d["unidade"], "lote": d["lote"], "soro": d["soro"],
+                                                 "validade": d["validade"], "qtd": 0})
                 lote["qtd"] += d["qtd"]
                 if d["motivo"] == "dispensa":
-                    dispensas.append((d["unidade"], d["soro"], date.fromisoformat(d["data"]), -d["qtd"]))
-            elif ev["chave"] not in unicos[tipo]:
-                # Mesmo id criado em dois nós (ex.: alerta do polo e da secretaria): fica o primeiro na ordem do diário.
-                unicos[tipo][ev["chave"]] = d
-        # Contas: vale a criação mais antiga de cada login; mudanças entram pela hora em que foram feitas.
-        usuarios = {k: {**d, "ativo": True} for k, d in unicos["usuario"].items()}
-        for alt in sorted(unicos["usuario_alt"].values(), key=lambda a: (a["em"], a["id"])):
+                    v["dispensas"].append((d["unidade"], d["soro"], date.fromisoformat(d["data"]), -d["qtd"]))
+                continue
+            colecao = COLECOES.get(tipo)
+            if colecao is None:
+                continue
+            chave, rank = (tipo, ev["chave"]), (o, s)
+            if chave not in self._vencedor or rank < self._vencedor[chave]:
+                self._vencedor[chave] = rank
+                v[colecao][ev["chave"]] = d
+                contas_mudaram = contas_mudaram or tipo in ("usuario", "usuario_alt")
+            if tipo == "caso" and d.get("reserva_usada"):
+                v["reservas_usadas"].add(d["reserva_usada"])
+        if contas_mudaram:
+            self._montar_contas()
+
+    def _montar_contas(self) -> None:
+        """Contas: vale a criação de menor (origem, seq) de cada login; mudanças entram na ordem de Lamport."""
+        v = self._v
+        usuarios = {k: {**d, "ativo": True} for k, d in tuple(v["_usuario"].items())}
+        for alt in sorted(tuple(v["_usuario_alt"].values()), key=ordem_alteracao):
             if alt["login"] in usuarios:
                 usuarios[alt["login"]].update({k: alt[k] for k in ("ativo", "sal", "hash", "iter") if k in alt})
-        self._cache = {"lotes": lotes, "dispensas": dispensas, "casos": unicos["caso"],
-                       "remessas": unicos["remessa"], "recebimentos": unicos["receb"],
-                       "pedidos": unicos["pedido"], "alertas": unicos["alerta"], "usuarios": usuarios}
-        self._cache_versao = versao
-        return self._cache
+        v["usuarios"] = usuarios
+
+    def proximo_lc(self) -> int:
+        """Próximo valor do relógio de Lamport deste nó. Chamar com a trava do nó."""
+        self._visao()
+        return self._lc_max + 1
 
     def _soro_valido(self, soro: str) -> None:
         if soro not in self.rede.soros:
@@ -114,7 +202,7 @@ class No:
         unidade = unidade or self.u.id
         hoje = self.hoje()
         saida = []
-        for l in self._visao()["lotes"].values():
+        for l in tuple(self._visao()["lotes"].values()):
             if l["unidade"] != unidade or l["qtd"] <= 0 or (soro and l["soro"] != soro):
                 continue
             dias = (date.fromisoformat(l["validade"]) - hoje).days
@@ -129,7 +217,7 @@ class No:
 
     def em_transito(self, destino: str | None = None, soro: str | None = None) -> list[dict]:
         v = self._visao()
-        return [r for rid, r in v["remessas"].items()
+        return [r for rid, r in tuple(v["remessas"].items())
                 if rid not in v["recebimentos"] and (destino is None or r["destino"] == destino)
                 and (soro is None or r["soro"] == soro)]
 
@@ -185,11 +273,15 @@ class No:
 
     # --- atendimento --------------------------------------------------------
     def atender(self, agravo: str, gravidade: str, ampolas, local: str | None = None,
-                caso_id: str | None = None, data: str | None = None, por: str | None = None) -> dict:
+                caso_id: str | None = None, data: str | None = None, por: str | None = None,
+                reserva_usada: str | None = None) -> dict:
         """Registra um caso e dá baixa no soro aplicado.
 
         ``caso_id`` é gerado pelo cliente; se o mesmo caso for enviado de novo
         (por exemplo, depois de uma falha de rede), o sistema não grava duas vezes.
+        Sem soro suficiente aqui, o paciente é encaminhado e as ampolas ficam
+        reservadas no destino (ver ``reservar``). ``reserva_usada`` é o id da
+        reserva que o paciente trouxe: o atendimento a consome.
         """
         if agravo not in self.rede.agravos:
             raise ErroNegocio(f"Agravo desconhecido: {agravo}")
@@ -217,10 +309,15 @@ class No:
                 usado = next((s for s in soros if self.disponivel(self.u.id, s) >= ampolas), None)
             caso = {"id": caso_id, "unidade": self.u.id, "regiao": self.u.regiao, "data": data,
                     "agravo": agravo, "gravidade": gravidade, "soro": usado, "ampolas": ampolas if usado else 0,
-                    "local": local, "atendido": bool(usado) or ampolas == 0, "encaminhado_para": None, "por": por}
+                    "local": local, "atendido": bool(usado) or ampolas == 0, "encaminhado_para": None,
+                    "reserva": None, "reserva_usada": reserva_usada, "por": por}
             if ampolas > 0 and not usado:
                 destinos = self.onde_tem_soro(self.u.local, soros, ampolas, excluir=self.u.id)
-                caso["encaminhado_para"] = destinos[0]["unidade"] if destinos else None
+                if destinos:
+                    melhor = destinos[0]
+                    soro_reservado = max(soros, key=lambda s: melhor["estoque"].get(s, 0))
+                    caso["encaminhado_para"] = melhor["unidade"]
+                    caso["reserva"] = self.reservar(melhor["unidade"], soro_reservado, ampolas, caso_id, por)["id"]
             if usado:
                 self._baixar(usado, ampolas, "dispensa", caso_id, data)
             self.diario.acrescentar("caso", caso_id, caso)
@@ -229,7 +326,7 @@ class No:
         return caso
 
     def casos(self, regiao: str | None = None, unidade: str | None = None) -> list[dict]:
-        cs = self._visao()["casos"].values()
+        cs = tuple(self._visao()["casos"].values())
         return sorted((c for c in cs if (regiao is None or c["regiao"] == regiao)
                        and (unidade is None or c["unidade"] == unidade)),
                       key=lambda c: (c["data"], c["id"]), reverse=True)
@@ -295,27 +392,62 @@ class No:
 
         avo = self.rede.unidade(pai).pai
         fornecedor = pai
-
-        if avo is not None and self.vizinho_suspeito(pai):
+        if avo is not None and self.vizinho_suspeito(pai):   # o fornecedor falhou há pouco para este nó
             fornecedor = avo
 
-        pedido = {
-            "id": uuid.uuid4().hex[:12],
-            "unidade": self.u.id,
-            "para": fornecedor,
-            "soro": soro,
-            "qtd": qtd,
-            "data": self.hoje().isoformat(),
-            "por": por,
-        }
-        self.diario.acrescentar("pedido", pedido["id"], pedido)
-        return pedido
+        pid = uuid.uuid4().hex[:12]
+        pedido = {"id": pid, "unidade": self.u.id, "para": fornecedor, "soro": soro, "qtd": qtd,
+                  "data": self.hoje().isoformat(), "por": por}
+        self.diario.acrescentar("pedido", pid, pedido)
+        return {**pedido, "atendente": self.atendente_do_pedido(self.u.id, fornecedor)}
+
+    def fornecedores(self, unidade: str) -> list[str]:
+        """Quem pode abastecer ``unidade``, do fornecedor direto até o topo da árvore."""
+        cadeia, atual, vistos = [], self.rede.unidade(unidade).pai, {unidade}
+        while atual and atual not in vistos:
+            cadeia.append(atual)
+            vistos.add(atual)
+            atual = self.rede.unidade(atual).pai
+        return cadeia
+
+    def unidade_ativa(self, uid: str) -> bool:
+        """Se há notícia recente de ``uid`` (por contato direto ou por outros nós).
+
+        Quem nunca foi visto não é dado como caído: sem informação, vale o fornecedor normal.
+        """
+        if uid == self.u.id:
+            return True
+        idade = self.idade(uid)
+        return idade is None or idade <= float(self.rede.param("unidade_inativa_s", 60))
+
+    def atendente_do_pedido(self, unidade: str, para: str | None = None) -> str | None:
+        """Quem deve atender o pedido de ``unidade`` agora.
+
+        Parte do fornecedor escolhido na criação do pedido (``para``: o direto, ou o de cima se
+        o direto estava suspeito para quem pediu) e, se ele parece fora do ar, sobe para o próximo.
+        Calculado a cada consulta, sem evento novo, então o pedido volta ao fornecedor normal
+        assim que ele reaparece.
+        """
+        cadeia = self.fornecedores(unidade)
+        if para in cadeia:
+            cadeia = cadeia[cadeia.index(para):]
+        return next((f for f in cadeia if self.unidade_ativa(f)), cadeia[0] if cadeia else None)
 
     def pedidos_abertos(self, para: str | None = None) -> list[dict]:
+        """Pedidos ainda sem remessa. Com ``para``, só os que ``para`` deve atender agora."""
         v = self._visao()
-        atendidos = {r["pedido"] for r in v["remessas"].values() if r.get("pedido")}
-        return [p for p in v["pedidos"].values()
-                if p["id"] not in atendidos and (para is None or p["para"] == para)]
+        atendidos = {r["pedido"] for r in tuple(v["remessas"].values()) if r.get("pedido")}
+        atendentes: dict[tuple[str, str | None], str | None] = {}
+        saida = []
+        for p in tuple(v["pedidos"].values()):
+            if p["id"] in atendidos:
+                continue
+            chave = (p["unidade"], p.get("para"))
+            if chave not in atendentes:
+                atendentes[chave] = self.atendente_do_pedido(*chave)
+            if para is None or atendentes[chave] == para:
+                saida.append({**p, "atendente": atendentes[chave]})
+        return saida
 
     def alvo(self, unidade: str, soro: str) -> int:
         u = self.rede.unidade(unidade)
@@ -361,7 +493,7 @@ class No:
     def alertas_ativos(self, regiao: str | None = None) -> list[dict]:
         vale = int(self.rede.param("alerta_vale_dias", 7))
         hoje = self.hoje()
-        return [a for a in self._visao()["alertas"].values()
+        return [a for a in tuple(self._visao()["alertas"].values())
                 if (regiao is None or a["regiao"] == regiao)
                 and 0 <= (hoje - date.fromisoformat(a["dia"])).days < vale]
 
@@ -403,11 +535,11 @@ class No:
         if unidade == self.u.id:
             return 0.0
         quando = self.diario.contatos().get(unidade)
-        return None if quando is None else max(0.0, time.time() - quando)
+        return None if quando is None else max(0.0, self.relogio.agora() - quando)
 
     def uso_mensal(self, unidade: str, soro: str, dias: int = 90) -> float:
         inicio = self.hoje() - timedelta(days=dias)
-        total = sum(q for u, s, d, q in self._visao()["dispensas"] if u == unidade and s == soro and d >= inicio)
+        total = sum(q for u, s, d, q in tuple(self._visao()["dispensas"]) if u == unidade and s == soro and d >= inicio)
         return round(total * 30 / dias, 1)
 
     def painel(self) -> dict:
@@ -438,11 +570,11 @@ class No:
         datas = [hoje - timedelta(days=i) for i in range(dias - 1, -1, -1)]
         pos = {d: i for i, d in enumerate(datas)}
         uso = {s: [0] * dias for s in self.rede.soros}
-        for u, soro, d, q in self._visao()["dispensas"]:
+        for u, soro, d, q in tuple(self._visao()["dispensas"]):
             if u in visiveis and d in pos:
                 uso[soro][pos[d]] += q
         casos: dict[str, dict[str, int]] = {}
-        for c in self._visao()["casos"].values():
+        for c in tuple(self._visao()["casos"].values()):
             if c["unidade"] in visiveis and date.fromisoformat(c["data"]) >= datas[0]:
                 linha = casos.setdefault(c["regiao"] or "fora das regiões", {a: 0 for a in self.rede.agravos})
                 linha[c["agravo"]] = linha.get(c["agravo"], 0) + 1
@@ -486,6 +618,91 @@ class No:
                 saida.append({**l, "nome": self.rede.unidade(uid).nome, "sugestao": sug})
         return sorted(saida, key=lambda l: l["vence_em_dias"])
 
+    # --- reservas -------------------------------------------------------------
+    # Dois postos sem soro podem mandar o paciente ao mesmo destino ao mesmo tempo, cada um
+    # vendo o estoque de lá como estava na última sincronização. Para isso não virar duas
+    # promessas sobre as mesmas ampolas, o encaminhamento grava uma ``reserva``. Todo nó
+    # com os mesmos eventos decide igual quais reservas cabem no saldo: elas entram na
+    # ordem de Lamport (empate pelo id da unidade) até o saldo acabar; as que não cabem
+    # ficam "sem_saldo" e o posto de origem precisa indicar outro destino. A reserva vale
+    # ``reserva_validade_h`` horas e termina antes se o paciente é atendido no destino
+    # (``atender(reserva_usada=...)``) ou se alguém a libera.
+    def reservar(self, destino: str, soro: str, qtd: int, caso_id: str, por: str | None = None) -> dict:
+        self._soro_valido(soro)
+        self.rede.unidade(destino)
+        rid = f"res-{caso_id}"
+        with self._trava:
+            existente = self._visao()["reservas"].get(rid)
+            if existente:
+                return existente
+            agora = self.relogio.agora()
+            reserva = {"id": rid, "origem": self.u.id, "destino": destino, "soro": soro, "qtd": int(qtd),
+                       "caso": caso_id, "lc": self.proximo_lc(), "criada_em": agora,
+                       "expira_em": agora + float(self.rede.param("reserva_validade_h", 12)) * 3600, "por": por}
+            self.diario.acrescentar("reserva", rid, reserva)
+        return reserva
+
+    def liberar_reserva(self, rid: str, por: str | None = None) -> dict:
+        with self._trava:
+            v = self._visao()
+            r = v["reservas"].get(rid)
+            if r is None:
+                raise ErroNegocio("Reserva desconhecida nesta unidade")
+            if self.u.id not in (r["origem"], r["destino"]):
+                raise ErroNegocio("Só a unidade que encaminhou ou a que recebe pode liberar a reserva")
+            if self._estado_basico(r, v, self.relogio.agora()):
+                raise ErroNegocio("Esta reserva já terminou")
+            self.diario.acrescentar("reserva_fim", rid, {"id": rid, "unidade": self.u.id,
+                                                         "em": self.relogio.agora(), "por": por})
+        return {**r, "estado": "liberada"}
+
+    @staticmethod
+    def _estado_basico(r: dict, v: dict, agora: float) -> str | None:
+        """Motivo de a reserva já não valer, ou None se ainda vale."""
+        if r["id"] in v["reservas_fim"]:
+            return "liberada"
+        if r["id"] in v["reservas_usadas"]:
+            return "consumida"
+        if agora >= r["expira_em"]:
+            return "expirada"
+        return None
+
+    def estados_reservas(self) -> tuple[dict[str, str], dict[tuple[str, str], int]]:
+        """Estado de cada reserva e total reservado por (destino, soro).
+
+        Estados: confirmada, sem_saldo, consumida, liberada, expirada.
+        """
+        v, agora = self._visao(), self.relogio.agora()
+        estados: dict[str, str] = {}
+        ativas: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for r in tuple(v["reservas"].values()):
+            motivo = self._estado_basico(r, v, agora)
+            if motivo:
+                estados[r["id"]] = motivo
+            else:
+                ativas[(r["destino"], r["soro"])].append(r)
+        total: dict[tuple[str, str], int] = {}
+        for (destino, soro), lista in ativas.items():
+            saldo, usado = self.disponivel(destino, soro), 0
+            for r in sorted(lista, key=chave_lamport):
+                if usado + r["qtd"] <= saldo:
+                    estados[r["id"]] = "confirmada"
+                    usado += r["qtd"]
+                else:
+                    estados[r["id"]] = "sem_saldo"
+            total[(destino, soro)] = usado
+        return estados, total
+
+    def reservado(self) -> dict[tuple[str, str], int]:
+        return self.estados_reservas()[1]
+
+    def reservas(self) -> list[dict]:
+        """Reservas que envolvem esta unidade (feitas por ela ou para ela), mais recentes primeiro."""
+        estados = self.estados_reservas()[0]
+        return sorted(({**r, "estado": estados[r["id"]]} for r in tuple(self._visao()["reservas"].values())
+                       if self.u.id in (r["origem"], r["destino"])),
+                      key=chave_lamport, reverse=True)
+
     # --- rota até o soro ----------------------------------------------------
     def onde_tem_soro(self, origem_local: str, soros: list[str], ampolas: int = 1,
                       excluir: str | None = None) -> list[dict]:
@@ -493,10 +710,11 @@ class No:
             raise ErroNegocio("Localidade desconhecida")
         limite = float(self.rede.param("limite_acesso_h", 6))
         candidatos, estoques = {}, {}
+        reservado = self.reservado()
         for uid, u in self.rede.unidades.items():
             if uid == excluir:
                 continue
-            tem = {s: self.disponivel(uid, s) for s in soros}
+            tem = {s: max(0, self.disponivel(uid, s) - reservado.get((uid, s), 0)) for s in soros}
             if max(tem.values(), default=0) >= max(1, ampolas):
                 candidatos[uid] = u.local
                 estoques[uid] = tem
@@ -540,7 +758,7 @@ class No:
     def usuarios(self, autor: dict) -> list[dict]:
         """Contas que ``autor`` administra, por unidade e nome."""
         geridas = unidades_geridas(self.rede, autor)
-        return sorted((self.publico(c) for c in self._visao()["usuarios"].values()
+        return sorted((self.publico(c) for c in tuple(self._visao()["usuarios"].values())
                        if geridas is None or c["unidade"] in geridas),
                       key=lambda c: (c["unidade_nome"], c["nome"].lower()))
 
@@ -576,8 +794,12 @@ class No:
         return self.publico({**conta, "ativo": True})
 
     def _alterar(self, login: str, **mudanca) -> None:
+        """Grava uma mudança de conta. A ordem entre nós vem do relógio de Lamport, não da hora."""
         aid = uuid.uuid4().hex
-        self.diario.acrescentar("usuario_alt", aid, {"id": aid, "login": login, "em": time.time(), **mudanca})
+        with self._trava:
+            self.diario.acrescentar("usuario_alt", aid, {
+                "id": aid, "login": login, "em": self.relogio.agora(), "lc": self.proximo_lc(),
+                "origem": self.u.id, **mudanca})
 
     def mudar_situacao(self, login: str, ativo: bool, autor: dict) -> dict:
         conta = self.usuario(login)
