@@ -17,6 +17,7 @@ from soro.diario import Diario
 from soro.no import LC_MAXIMO, ErroNegocio, No, chave_lamport, lc_de, ordem_alteracao
 from soro.relogio import Relogio
 from soro.rotas import postos_criticos
+from soro.sincronizacao import Sincronizador
 
 CONFIG = Path(__file__).resolve().parent.parent / "redes" / "amazonas.json"
 HOJE = date(2026, 11, 1)
@@ -606,6 +607,72 @@ class TestPedidosComFornecedorFora(Base):
         trocar(posto, fvs)
         fvs.enviar_remessa("atalaia", "SAB", 10, pedido=pedido["id"])
         self.assertEqual(fvs.pedidos_abertos(), [])
+
+
+class TestEncaminhamentoAoAvo(Base):
+    """Pedido que já nasce para o fornecedor de cima quando o direto falhou há pouco (vizinho_suspeito)."""
+
+    def test_sem_suspeita_o_pedido_nasce_para_o_pai(self):
+        posto = self.no("atalaia")
+        pedido = posto.pedir("SAB", 10)
+        self.assertEqual((pedido["para"], pedido["atendente"]), ("tabatinga", "tabatinga"))
+
+    def test_pedido_nasce_para_o_avo_se_o_pai_esta_suspeito(self):
+        posto, fvs = self.no("atalaia"), self.no("fvs")
+        posto.vizinho_suspeito = lambda uid: uid == "tabatinga"
+        pedido = posto.pedir("SAB", 10)
+        self.assertEqual((pedido["para"], pedido["atendente"]), ("fvs", "fvs"))
+        trocar(posto, fvs)
+        self.assertEqual([p["id"] for p in fvs.pedidos_abertos("fvs")], [pedido["id"]])
+        self.assertEqual(fvs.pedidos_abertos("tabatinga"), [])
+
+    def test_a_suspeita_nao_derruba_a_regra_de_fornecedor_inativo_do_relogio_da_rede(self):
+        # as duas regras convivem: o pedido criado para o pai continua subindo se o pai some de vez
+        posto, outro = self.no("atalaia"), self.no("tefe")
+        pedido = posto.pedir("SAB", 10)
+        trocar(posto, outro)
+        outro.diario.juntar_contatos({"tabatinga": outro.relogio.agora() - 3600})
+        self.assertEqual(outro.atendente_do_pedido("atalaia", pedido["para"]), "fvs")
+
+    def test_pedido_criado_para_o_avo_nao_volta_ao_pai_so_porque_o_pai_reapareceu(self):
+        posto, fvs = self.no("atalaia"), self.no("fvs")
+        posto.vizinho_suspeito = lambda uid: True
+        pedido = posto.pedir("SAB", 10)
+        trocar(posto, fvs)
+        fvs.diario.juntar_contatos({"tabatinga": fvs.relogio.agora()})   # o polo está bem
+        self.assertEqual(fvs.atendente_do_pedido("atalaia", pedido["para"]), "fvs")
+
+    def test_so_o_pai_direto_pode_estar_suspeito_e_secretaria_sem_avo_fica_com_o_pai(self):
+        polo = self.no("tabatinga")                     # pai = fvs; fvs não tem avô
+        polo.vizinho_suspeito = lambda uid: True
+        self.assertEqual(polo.pedir("SAB", 5)["para"], "fvs")
+
+    def test_vizinho_suspeito_do_sincronizador(self):
+        sync = Sincronizador(self.no("atalaia"), 2.0)
+        agora = time.time()
+        sync.situacao["tabatinga"].update({"ultima_falha": None, "ultimo_ok": None})
+        self.assertFalse(sync.vizinho_suspeito("tabatinga"))                   # nunca falhou
+        sync.situacao["tabatinga"].update({"ultima_falha": agora - 5, "ultimo_ok": None})
+        self.assertTrue(sync.vizinho_suspeito("tabatinga"))                    # falhou há 5 s
+        sync.situacao["tabatinga"].update({"ultima_falha": agora - 5, "ultimo_ok": agora - 1})
+        self.assertFalse(sync.vizinho_suspeito("tabatinga"))                   # deu certo depois
+        sync.situacao["tabatinga"].update({"ultima_falha": agora - 120, "ultimo_ok": None})
+        self.assertFalse(sync.vizinho_suspeito("tabatinga"))                   # falha antiga, fora da janela
+        self.assertFalse(sync.vizinho_suspeito("desconhecido"))                # quem não é vizinho
+
+    def test_o_servidor_liga_o_no_ao_sincronizador(self):
+        from soro.servidor import ServidorNo
+        no = self.no("atalaia")
+        servidor = ServidorNo(no, intervalo_sync=60, segredo=None)
+        self.assertEqual(no.vizinho_suspeito, servidor.sync.vizinho_suspeito)
+
+    def test_conta_de_outra_unidade_nao_revela_que_a_conta_existe(self):
+        fvs, posto = self.no("fvs"), self.no("atalaia")
+        fvs.cadastrar("ana", "Ana", "profissional", "atalaia", "senha-123", GESTOR)
+        trocar(fvs, posto)
+        with self.assertRaises(ErroNegocio) as c:
+            fvs.autenticar("ana", "senha-123")           # senha certa, unidade errada
+        self.assertEqual(str(c.exception), "Login ou senha incorretos")
 
 
 class TestReservas(Base):

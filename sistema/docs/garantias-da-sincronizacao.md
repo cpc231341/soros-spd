@@ -130,6 +130,20 @@ o polo volta, o pedido volta a ele.
 - Quem nunca foi visto não é dado como caído: sem informação, vale o fornecedor normal.
 - A remessa feita pelo fornecedor alternativo atende o pedido normalmente.
 
+**Encaminhamento ao fornecedor de cima na criação do pedido.** Além disso, ao criar um pedido
+(`No.pedir`), se o fornecedor direto falhou há pouco **para quem está pedindo** (a última
+troca de sincronização com ele falhou há menos de 30 s e não houve sucesso depois,
+`Sincronizador.vizinho_suspeito`), o pedido já nasce com `para` igual ao fornecedor de cima
+(o "avô"). O servidor liga os dois: `ServidorNo` define `no.vizinho_suspeito` como o método do
+sincronizador. As duas regras convivem:
+
+- `atendente_do_pedido(unidade, para)` parte do fornecedor escolhido na criação e, se ele
+  também parece fora do ar (sem notícia há mais de `unidade_inativa_s`), sobe para o
+  próximo;
+- um pedido criado para o fornecedor de cima **fica com ele**, mesmo que o fornecedor
+  direto reapareça depois. Já um pedido criado para o direto volta a ele assim que
+  reaparece, como descrito acima.
+
 ## 6. Custo da sincronização
 
 - O **vetor de versões**, o total e o **resumo** (`/api/sincronizacao`) são atualizados por
@@ -160,7 +174,7 @@ python -m unittest discover -s tests
 ```
 
 Sem `uvicorn` instalado, os 5 testes HTTP dão `ModuleNotFoundError` e os outros 50 passam.
-Resultado na branch `feat/relogios-e-consistencia`, com as dependências: **55 testes, OK**.
+Resultado na branch `develop`, com as dependências: **63 testes, OK**.
 
 | Classe de teste | Cobre |
 |---|---|
@@ -168,6 +182,7 @@ Resultado na branch `feat/relogios-e-consistencia`, com as dependências: **55 t
 | `TestOrdemDeMudancas`, `TestChaveLamport`, `TestConvergenciaAleatoria` | Lamport (ver [relogio-de-lamport.md](relogio-de-lamport.md)) |
 | `TestReservas` | dois postos com dado atrasado, quem viu a reserva não encaminha ao mesmo destino, consumo no atendimento, liberar e expirar, caso repetido |
 | `TestPedidosComFornecedorFora` | pedido vai ao próximo fornecedor e volta; remessa alternativa atende o pedido |
+| `TestEncaminhamentoAoAvo` | pedido nasce para o avô quando o pai está suspeito, convivência com a regra do relógio, suspeita do sincronizador, ligação no servidor, mensagem de login genérica para conta de outra unidade |
 | `TestDiarioIncremental` | resumo e vetor sobrevivem a reabrir o banco, resumo muda a cada evento, transação que falha, visão incremental igual à refeita do zero |
 | `TestHTTPAutenticado` | troca assinada e contagem de bytes, segredo errado ou ausente, pedido repetido, resposta com a hora, nó aprende o desvio pelo sync |
 
