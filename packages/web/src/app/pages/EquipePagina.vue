@@ -7,7 +7,7 @@ import BasePanel from '../components/BasePanel.vue'
 import BaseDropdown from '../components/BaseDropdown.vue'
 import { useAutenticacao } from '../hooks/useAuthentication'
 import { useEquipe } from '../hooks/useEquipe'
-import type { TipoUsuario } from '../../domains/auth/types'
+import type { TipoUsuario, UsuarioAutenticado } from '../../domains/auth/types'
 
 const router = useRouter()
 const { usuario, sessao, permissoes } = useAutenticacao()
@@ -18,11 +18,13 @@ const {
   rede,
   carregando,
   salvando,
+  loginEmAlteracao,
   erroConsulta,
   erroCadastro,
   cadastroIncerto,
   carregar,
   cadastrar,
+  alterarSituacao,
 } = useEquipe(() => router.replace({
   name: 'entrada',
   query: { motivo: 'sessao' },
@@ -45,6 +47,11 @@ const formulario = reactive({
 
 const perfis: TipoUsuario[] = ['profissional', 'coordenador', 'gestor']
 
+const unidadesGeridas = computed(() => {
+  const catalogo = rede.value
+  return new Set(catalogo ? [catalogo.id, ...catalogo.abastece] : [])
+})
+
 const perfisPermitidos = computed(() =>
   usuario.value?.tipo === 'gestor'
     ? perfis
@@ -58,12 +65,11 @@ const unidadesPermitidas = computed(() => {
 
   if (!catalogo || !niveis) return []
 
-  const idsGeridos = new Set([catalogo.id, ...catalogo.abastece])
 
   return Object.entries(catalogo.unidades)
     .filter(([id, unidade]) =>
       niveis.includes(unidade.nivel)
-      && (usuario.value?.tipo === 'gestor' || idsGeridos.has(id)),
+      && (usuario.value?.tipo === 'gestor' || unidadesGeridas.value.has(id)),
     )
     .map(([id, unidade]) => ({ id, nome: unidade.nome }))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
@@ -96,6 +102,24 @@ const contasFiltradas = computed(() => {
     ).includes(termo),
   )
 })
+
+function podeAlterarSituacao(conta: UsuarioAutenticado) {
+  const autor = usuario.value
+  if (!autor || !podeAdministrar.value || autor.login === conta.login) return false
+
+  return autor.tipo === 'gestor' || (
+    autor.tipo === 'coordenador'
+    && conta.tipo === 'profissional'
+    && unidadesGeridas.value.has(conta.unidade)
+  )
+}
+
+async function solicitarAlteracao(conta: UsuarioAutenticado) {
+  if (!podeAlterarSituacao(conta)) return
+  if (conta.ativo && !window.confirm(`Desativar a conta de ${conta.nome} (${conta.login})?`)) return
+
+  await alterarSituacao(conta.login, !conta.ativo)
+}
 
 async function abrirCadastro() {
   erroFormulario.value = ''
@@ -176,7 +200,7 @@ onMounted(() => {
         <button
           type="button"
           class="button-secondary"
-          :disabled="carregando || salvando"
+          :disabled="carregando || salvando || !!loginEmAlteracao"
           @click="carregar"
         >
           Atualizar lista
@@ -186,7 +210,7 @@ onMounted(() => {
           type="button"
           class="button-primary"
           :aria-expanded="formularioAberto"
-          :disabled="!rede || carregando || salvando || cadastroIncerto"
+          :disabled="!rede || carregando || salvando || !!loginEmAlteracao || cadastroIncerto"
           @click="abrirCadastro"
         >
           Nova conta
@@ -221,7 +245,7 @@ onMounted(() => {
             {{ erroCadastro }}
           </p>
 
-          <fieldset :disabled="salvando || carregando" class="grid gap-4 sm:grid-cols-2">
+          <fieldset :disabled="salvando || carregando || !!loginEmAlteracao" class="grid gap-4 sm:grid-cols-2">
             <legend class="sr-only">Dados da nova conta</legend>
 
             <label>
@@ -333,9 +357,25 @@ onMounted(() => {
                 <td>{{ conta.tipo_nome }}</td>
                 <td>{{ conta.unidade_nome }}</td>
                 <td>
-                  <BaseBadge :tom="conta.ativo ? 'verde' : 'cinza'">
-                    {{ conta.ativo ? 'Ativa' : 'Desativada' }}
-                  </BaseBadge>
+                  <div class="flex flex-wrap justify-between items-center gap-2">
+                    <BaseBadge :tom="conta.ativo ? 'verde' : 'cinza'">
+                      {{ conta.ativo ? 'Ativa' : 'Desativada' }}
+                    </BaseBadge>
+                    <button
+                      v-if="podeAlterarSituacao(conta)"
+                      type="button"
+                      class="button-secondary"
+                      :disabled="carregando || salvando || !!loginEmAlteracao"
+                      :aria-label="`${conta.ativo ? 'Desativar' : 'Reativar'} a conta de ${conta.nome}`"
+                      @click="solicitarAlteracao(conta)"
+                    >
+                      {{
+                        loginEmAlteracao === conta.login
+                          ? 'Salvando…'
+                          : conta.ativo ? 'Desativar' : 'Reativar'
+                      }}
+                    </button>
+                  </div>
                 </td>
               </tr>
               <tr v-if="!contasFiltradas.length">
