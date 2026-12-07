@@ -33,4 +33,11 @@ export const equipeService = {
       body: JSON.stringify(conta),
     })
   },
+
+  alterarSituacao(login: string, ativo: boolean) {
+    return requisitar<UsuarioAutenticado>(`/usuarios/${encodeURIComponent(login)}/situacao`, {
+      method: 'POST',
+      body: JSON.stringify({ ativo }),
+    })
+  },
 }
