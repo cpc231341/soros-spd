@@ -293,7 +293,9 @@ class TestSincronizacaoAdaptativa(Base):
         self.assertEqual(Sincronizador(agitado).teto(), 86400 / 96)  # 95 casos sem soro + 1 entrada: 15 min
 
     def test_mudanca_chega_logo_e_rede_parada_quase_nao_troca(self):
-        s = self.subir("benjamin", "atalaia")
+        # O tabatinga também sobe: é o primeiro vizinho do benjamin, e no Windows conectar a uma
+        # porta sem ninguém ouvindo leva ~2 s, o que atrasaria a troca com o atalaia.
+        s = self.subir("benjamin", "atalaia", "tabatinga")
         a, b = s["benjamin"], s["atalaia"]
         time.sleep(1.0)  # passa a troca inicial
         antes = a.sync.metricas["trocas_ok"] + b.sync.metricas["trocas_ok"]
