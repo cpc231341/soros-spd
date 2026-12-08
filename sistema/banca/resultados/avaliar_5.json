@@ -1,0 +1,91 @@
+{
+  "sync_espera_s": 0.5,
+  "nos": 8,
+  "falha_de_no": {
+    "polo": "tabatinga",
+    "casos_enviados": 30,
+    "aceitos": 30,
+    "convergencia_apos_volta_s": 0.2419595718383789
+  },
+  "dados_iguais": {
+    "casos": 160,
+    "convergencia_s": 1.1339166164398193
+  },
+  "nada_se_perde": {
+    "enviados_distintos": 200,
+    "reenvios": 10,
+    "casos_por_no": {
+      "fvs": 200,
+      "tabatinga": 200,
+      "benjamin": 200,
+      "atalaia": 200,
+      "umariacu": 200,
+      "tefe": 200,
+      "alvaraes": 200,
+      "uarini": 200
+    },
+    "ok": true
+  },
+  "conservacao": {
+    "convergencia_s": 0.23099374771118164,
+    "ok": true,
+    "mesmos_numeros_em_todos": true,
+    "por_soro": {
+      "SAB": {
+        "estoque": 84,
+        "em_transito": 0,
+        "divergencias": 3,
+        "entradas": 102,
+        "dispensas": 14,
+        "perdas": 1,
+        "rede": 87,
+        "registros": 87,
+        "diferenca": 0
+      },
+      "SAEsc": {
+        "estoque": 12,
+        "em_transito": 6,
+        "divergencias": 0,
+        "entradas": 20,
+        "dispensas": 0,
+        "perdas": 2,
+        "rede": 18,
+        "registros": 18,
+        "diferenca": 0
+      }
+    },
+    "violacoes": {}
+  },
+  "velocidade": [
+    {
+      "processos": 1,
+      "segundos": 4.46,
+      "speedup": 1.0,
+      "eficiencia": 1.0
+    },
+    {
+      "processos": 2,
+      "segundos": 2.72,
+      "speedup": 1.64,
+      "eficiencia": 0.82
+    },
+    {
+      "processos": 4,
+      "segundos": 2.68,
+      "speedup": 1.66,
+      "eficiencia": 0.42
+    },
+    {
+      "processos": 8,
+      "segundos": 2.63,
+      "speedup": 1.69,
+      "eficiencia": 0.21
+    },
+    {
+      "processos": 16,
+      "segundos": 4.01,
+      "speedup": 1.11,
+      "eficiencia": 0.07
+    }
+  ]
+}

@@ -15,12 +15,13 @@ export function useEquipe(aoExpirarSessao: () => Promise<unknown>) {
 
   const carregando = ref(false)
   const salvando = ref(false)
+  const loginEmAlteracao = ref<string | null>(null)
   const erroConsulta = ref('')
   const erroCadastro = ref('')
   const cadastroIncerto = ref(false)
 
   async function carregar() {
-    if (carregando.value || salvando.value) return
+    if (carregando.value || salvando.value || loginEmAlteracao.value) return
 
     carregando.value = true
     erroConsulta.value = ''
@@ -48,7 +49,7 @@ export function useEquipe(aoExpirarSessao: () => Promise<unknown>) {
   }
 
   async function cadastrar(dados: NovaConta) {
-    if (salvando.value || carregando.value || cadastroIncerto.value) return false
+    if (salvando.value || carregando.value || loginEmAlteracao.value || cadastroIncerto.value) return false
 
     salvando.value = true
     erroCadastro.value = ''
@@ -87,15 +88,41 @@ export function useEquipe(aoExpirarSessao: () => Promise<unknown>) {
     }
   }
 
+  async function alterarSituacao(login: string, ativo: boolean) {
+    if (carregando.value || salvando.value || loginEmAlteracao.value) return
+
+    loginEmAlteracao.value = login
+    try {
+      const atualizada = await equipeService.alterarSituacao(login, ativo)
+      contas.value = contas.value.map((conta) => conta.login === login ? atualizada : conta)
+      notificarSucesso(atualizada.ativo
+        ? `Conta de ${atualizada.nome} ativa.`
+        : `Conta de ${atualizada.nome} desativada.`)
+    } catch (falha) {
+      if (falha instanceof ErroHttp && falha.status === 401) {
+        await aoExpirarSessao()
+      } else {
+        const mensagem = falha instanceof Error
+          ? falha.message
+          : 'Não foi possível confirmar a alteração.'
+        notificarErro(`${mensagem} Atualize a lista para conferir a situação da conta.`)
+      }
+    } finally {
+      loginEmAlteracao.value = null
+    }
+  }
+
   return {
     contas,
     rede,
     carregando,
     salvando,
+    loginEmAlteracao,
     erroConsulta,
     erroCadastro,
     cadastroIncerto,
     carregar,
     cadastrar,
+    alterarSituacao,
   }
 }

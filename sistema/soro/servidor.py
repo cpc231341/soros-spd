@@ -9,13 +9,16 @@ mesmo frasco. A documentação interativa da API fica em ``/docs`` de cada nó.
 Login: a pessoa da equipe entra no nó da sua unidade e recebe um cookie de
 sessão (um por nó, porque todos rodam em 127.0.0.1). As rotas da equipe exigem
 sessão e, quando mudam algo, que o tipo da conta permita a ação (ver
-``usuarios.py``). Ficam abertas a troca entre nós (``/sync``), a consulta pública
-de soro, ``/api/info`` e os contadores da sincronização, que não têm dado de
-pessoa nenhuma.
+``usuarios.py``). Ficam abertas a consulta pública de soro, ``/api/info`` e os
+contadores da sincronização, que não têm dado de pessoa nenhuma. A troca entre nós
+(``/sync``) carrega o diário inteiro e por isso exige a assinatura dos outros nós
+(``assinatura.py``) quando o segredo da rede está configurado.
 """
 from __future__ import annotations
 
+import json
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -23,9 +26,11 @@ import traceback
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Path as Caminho, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response as RespostaBruta
 from pydantic import BaseModel, Field
 
+from . import assinatura
+from .invariante import conservacao
 from .no import ErroNegocio, No
 from .sincronizacao import Sincronizador
 from .usuarios import ACOES, TIPOS, pode
@@ -64,6 +69,7 @@ class Caso(BaseModel):
     ampolas: int = 0
     local: str | None = None
     data: str | None = Field(None, description="AAAA-MM-DD; sem data, usa hoje")
+    reserva_usada: str | None = Field(None, description="id da reserva que o paciente trouxe de outra unidade")
 
 
 class Remessa(BaseModel):
@@ -139,7 +145,7 @@ class Sessoes:
             self._abertas.pop(token or "", None)
 
 
-def criar_app(no: No, sync: Sincronizador) -> FastAPI:
+def criar_app(no: No, sync: Sincronizador, segredo: bytes | None = None) -> FastAPI:
     app = FastAPI(title=f"Soro · {no.u.nome}", version="0.3",
                   description=f"API do nó {no.u.id} ({no.u.nivel}) da rede de soros de {no.rede.estado}.")
 
@@ -203,19 +209,55 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
 
     # --- sincronização -------------------------------------------------------
     r = APIRouter(tags=["sincronização"])
+    nonces = assinatura.Nonces()
 
-    @r.post("/sync", summary="Primeira metade da troca: recebe o vetor do vizinho e devolve o que falta a ele")
-    def sync_pedido(c: TrocaSync):
+    async def vizinho_autenticado(request: Request) -> None:
+        """Com segredo configurado, só atende quem assina o pedido (ver assinatura.py)."""
+        if segredo is None:
+            return
+        origem = request.headers.get(assinatura.CAB_ORIGEM, "")
+        nonce = request.headers.get(assinatura.CAB_NONCE, "")
+        recebida = request.headers.get(assinatura.CAB_ASSINATURA, "")
+        esperada = assinatura.assinar_pedido(segredo, origem, nonce, request.url.path, await request.body())
+        if origem not in no.rede.unidades or not nonce or not assinatura.iguais(recebida, esperada):
+            raise SemSessao("Sincronização recusada: assinatura inválida")
+        if not nonces.novo(nonce):
+            raise SemSessao("Sincronização recusada: pedido repetido")
+        request.state.assinatura = recebida
+
+    def responder(request: Request, dados: dict, relogio: bool = False) -> RespostaBruta:
+        """JSON assinado. O instante t3 do relógio é gravado depois de serializar o resto,
+        para que a demora de montar a resposta não entre na estimativa do desvio."""
+        corpo = json.dumps(dados, separators=(",", ":")).encode()
+        if relogio:
+            rel = {"t3": no.relogio.local(), "estrato": no.relogio.estrato, "correcao": no.relogio.correcao,
+                   "t2": request.state.t2}
+            corpo = corpo[:-1] + b',"relogio":' + json.dumps(rel, separators=(",", ":")).encode() + b"}"
+        cabecalhos = {}
+        if segredo is not None:
+            cabecalhos[assinatura.CAB_ASSINATURA] = assinatura.assinar_resposta(segredo, request.state.assinatura, corpo)
+        return RespostaBruta(corpo, media_type="application/json", headers=cabecalhos)
+
+    async def instante_de_chegada(request: Request) -> None:
+        request.state.t2 = no.relogio.local()
+
+    SYNC = [Depends(instante_de_chegada), Depends(vizinho_autenticado)]
+
+    @r.post("/sync", summary="Primeira metade da troca: recebe o vetor do vizinho e devolve o que falta a ele",
+            dependencies=SYNC)
+    def sync_pedido(c: TrocaSync, request: Request):
         d = no.diario
         d.juntar_contatos(c.contatos)
         d.marcar_contato(no.u.id)
-        return {"eventos": d.desde(c.vetor), "vetor": d.vetor(), "contatos": d.contatos()}
+        return responder(request, {"eventos": d.desde(c.vetor), "vetor": d.vetor(), "contatos": d.contatos()},
+                         relogio=True)
 
-    @r.post("/sync/eventos", summary="Segunda metade da troca: recebe os eventos que faltavam aqui")
-    def sync_eventos(c: EventosSync):
+    @r.post("/sync/eventos", summary="Segunda metade da troca: recebe os eventos que faltavam aqui",
+            dependencies=SYNC)
+    def sync_eventos(c: EventosSync, request: Request):
         novos = no.diario.incorporar(c.eventos)
         no.diario.juntar_contatos(c.contatos)
-        return {"novos": len(novos)}
+        return responder(request, {"novos": len(novos)})
 
     @r.get("/api/sincronizacao", summary="Vetor de versões, total, resumo e estado dos vizinhos")
     def api_sincronizacao():
@@ -227,6 +269,11 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
         v = no._visao()
         return {"eventos": no.diario.total(), "casos": len(v["casos"]),
                 "remessas": len(v["remessas"]), "pedidos": len(v["pedidos"]), "alertas": len(v["alertas"])}
+
+    @r.get("/api/invariante", summary="Confere a conservação do soro com os eventos deste nó "
+                                      "(só vale depois da convergência)")
+    def api_invariante():
+        return conservacao(no)
 
     @r.post("/api/sincronizar", summary="Força uma troca com cada vizinho agora", dependencies=LOGADO)
     def api_sincronizar():
@@ -265,7 +312,8 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
 
     @r.post("/casos", status_code=201, summary="Registra um atendimento e dá baixa no soro")
     def api_novo_caso(c: Caso, resposta: Response, conta: dict = Depends(exigir("atender"))):
-        caso = no.atender(c.agravo, c.gravidade, c.ampolas, c.local, c.id, c.data, por=conta["login"])
+        caso = no.atender(c.agravo, c.gravidade, c.ampolas, c.local, c.id, c.data, por=conta["login"],
+                          reserva_usada=c.reserva_usada)
         if caso.get("repetido"):
             resposta.status_code = 200
         return caso
@@ -273,6 +321,15 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
     @r.get("/casos", summary="Últimos atendimentos (até 200)", dependencies=LOGADO)
     def api_casos(regiao: str | None = None, unidade: str | None = None):
         return no.casos(regiao, unidade)[:200]
+
+    @r.get("/reservas", summary="Reservas de ampolas desta unidade: as que ela pediu e as que guarda para outros",
+           dependencies=LOGADO)
+    def api_reservas():
+        return no.reservas()
+
+    @r.post("/reservas/{rid}/liberar", summary="Libera uma reserva antes de ela vencer")
+    def api_liberar_reserva(rid: str, conta: dict = Depends(exigir("atender"))):
+        return no.liberar_reserva(rid, por=conta["login"])
 
     app.include_router(r)
 
@@ -414,13 +471,15 @@ def criar_app(no: No, sync: Sincronizador) -> FastAPI:
 
 
 class ServidorNo:
+    """Junta nó, sincronizador, vigilância periódica e servidor HTTP (uvicorn)."""
 
-    def __init__(self, no: No, intervalo_sync: float | None = None, host: str | None = None):
+    def __init__(self, no: No, intervalo_sync: float | None = None, host: str | None = None,
+                 segredo: bytes | None = None):
         self.no = no
-        intervalo_sync = intervalo_sync or float(no.rede.param("intervalo_sincronizacao_s", 2.0))
-        self.sync = Sincronizador(no, intervalo_sync)
+        self.segredo = segredo if segredo is not None else assinatura.segredo_da_rede()
+        self.sync = Sincronizador(no, intervalo_sync, self.segredo)
         no.vizinho_suspeito = self.sync.vizinho_suspeito
-        self.app = criar_app(no, self.sync)
+        self.app = criar_app(no, self.sync, self.segredo)
         self.http = uvicorn.Server(uvicorn.Config(self.app, host=host or no.u.host, port=no.u.porta,
                                                   log_level="warning", access_log=False))
         self._parar = threading.Event()
@@ -428,14 +487,22 @@ class ServidorNo:
         self._thread_http: threading.Thread | None = None
 
     def _vigiar(self):
+        """Recalcula os alertas quando chega caso novo, e no máximo uma vez por hora sem novidade."""
         intervalo = float(self.no.rede.param("intervalo_vigilancia_s", 10.0))
+        versao, ultima = None, 0.0
         while not self._parar.wait(intervalo):
+            if self.no.diario.versao == versao and time.time() - ultima < 3600:
+                continue
+            versao, ultima = self.no.diario.versao, time.time()
             try:
                 self.no.vigiar()
             except Exception:
                 traceback.print_exc()
 
     def iniciar(self, bloquear: bool = True):
+        if self.segredo is None:
+            print(f"[aviso] {self.no.u.id}: sincronização SEM autenticação; defina {assinatura.VARIAVEL} "
+                  "com o mesmo valor em todos os nós.", file=sys.stderr, flush=True)
         self.no.diario.marcar_contato(self.no.u.id)
         self.sync.iniciar()
         if self.no.regioes_vigiadas():

@@ -3,7 +3,7 @@
     python -m soro rede                 # sobe todos os nós da rede, um processo por nó
     python -m soro no tabatinga         # sobe só um nó (por exemplo, em outro computador)
     python -m soro exemplo              # carrega dados de exemplo na rede que está rodando
-    python -m soro avaliar              # mede as quatro perguntas da avaliação
+    python -m soro avaliar              # mede as cinco perguntas da avaliação
     python -m soro speedup              # mede só o ganho do paralelismo
 
 Todas aceitam ``--config`` (padrão: redes/amazonas.json).
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -89,7 +90,14 @@ def porta_ocupada(host: str, porta: int) -> bool:
             return True
 
 
+def garantir_segredo() -> None:
+    """Rede subida por este comando: gera um segredo para os nós autenticarem a sincronização."""
+    from .assinatura import VARIAVEL
+    os.environ.setdefault(VARIAVEL, secrets.token_hex(32))
+
+
 def cmd_rede(args):
+    garantir_segredo()
     rede = carregar_rede(args)
     # Sem esta checagem, um nó antigo ainda no ar responderia no lugar do novo.
     ocupadas = [f"{u.porta} ({u.id})" for u in rede.unidades.values() if porta_ocupada(u.host, u.porta)]
@@ -165,7 +173,7 @@ def main(argv=None):
         sp.add_argument("--porta-base", type=int, help="renumera as portas a partir deste valor")
         if dados:
             sp.add_argument("--dados", default=str(RAIZ / "dados"), help="pasta dos bancos SQLite")
-            sp.add_argument("--intervalo", type=float, help="segundos entre sincronizações")
+            sp.add_argument("--intervalo", type=float, help="segundos de espera depois de uma mudança antes de sincronizar")
 
     s = sub.add_parser("no", help="sobe um nó")
     s.add_argument("unidade")
@@ -186,7 +194,7 @@ def main(argv=None):
     comuns(s, dados=False)
     s.set_defaults(func=cmd_cnes)
 
-    s = sub.add_parser("avaliar", help="sobe uma rede temporária e mede as quatro perguntas")
+    s = sub.add_parser("avaliar", help="sobe uma rede temporária e mede as cinco perguntas")
     comuns(s, dados=False)
     s.add_argument("--saida", default=str(RAIZ / "resultados" / "avaliacao.json"))
     s.add_argument("--lado", type=int, default=120, help="tamanho do mapa sintético do teste de paralelismo")
